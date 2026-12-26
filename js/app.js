@@ -721,12 +721,82 @@ function openModal(cardData) {
         wbRow.style.display = 'none';
     }
 
-    document.getElementById('start-modal').classList.add('show');
+    showModalOverlay('start-modal');
     updateFavButton();
 }
 
+function resetModalOverlayPosition(overlay) {
+    if (!overlay) return;
+    overlay.style.paddingTop = '';
+    overlay.style.paddingBottom = '';
+    overlay.style.alignItems = '';
+    var content = overlay.querySelector('.modal-content');
+    if (content) {
+        content.style.maxHeight = '';
+        content.style.height = '';
+    }
+}
+
+function positionModalInHostViewport(overlay) {
+    if (!overlay) return;
+    resetModalOverlayPosition(overlay);
+    try {
+        var frameEl = window.frameElement;
+        var parentWin = window.parent;
+        if (!frameEl || !parentWin || parentWin === window) return;
+
+        var frameRect = frameEl.getBoundingClientRect();
+        var iframeH = window.innerHeight || document.documentElement.clientHeight || frameRect.height;
+        if (!iframeH || iframeH <= 0) return;
+
+        var vv = parentWin.visualViewport;
+        var visTop = vv ? vv.offsetTop : 0;
+        var visBottom = vv ? (vv.offsetTop + vv.height) : parentWin.innerHeight;
+
+        var chatEl = typeof frameEl.closest === 'function' ? frameEl.closest('#chat') : null;
+        if (chatEl) {
+            var chatRect = chatEl.getBoundingClientRect();
+            visTop = Math.max(visTop, chatRect.top);
+            visBottom = Math.min(visBottom, chatRect.bottom);
+        }
+
+        if (visBottom <= visTop + 80) return;
+
+        var inTop = Math.max(0, Math.min(iframeH, visTop - frameRect.top));
+        var inBottom = Math.max(inTop + 120, Math.min(iframeH, visBottom - frameRect.top));
+        var visH = inBottom - inTop;
+
+        if (inTop > 4 || (iframeH - inBottom) > 4) {
+            var pad = window.innerWidth <= 768 ? 12 : 16;
+            overlay.style.paddingTop = Math.round(inTop + pad) + 'px';
+            overlay.style.paddingBottom = Math.round(Math.max(0, iframeH - inBottom) + pad) + 'px';
+            overlay.style.alignItems = 'center';
+
+            var content = overlay.querySelector('.modal-content');
+            if (content) {
+                var maxH = Math.max(220, Math.floor(visH * 0.86));
+                content.style.maxHeight = maxH + 'px';
+                if (overlay.id === 'view-start-modal') {
+                    content.style.height = maxH + 'px';
+                }
+            }
+        }
+    } catch (_) {}
+}
+
+function showModalOverlay(modalId) {
+    var overlay = document.getElementById(modalId);
+    if (!overlay) return;
+    positionModalInHostViewport(overlay);
+    overlay.classList.add('show');
+    overlay.scrollTop = 0;
+}
+
 function closeModal(modalId) {
-    document.getElementById(modalId).classList.remove('show');
+    var overlay = document.getElementById(modalId);
+    if (!overlay) return;
+    overlay.classList.remove('show');
+    resetModalOverlayPosition(overlay);
 }
 
 function openCharacterModal(cardData) {
@@ -777,7 +847,7 @@ function openCharacterModal(cardData) {
         detailSection.style.display = 'none';
     }
 
-    document.getElementById('character-modal').classList.add('show');
+    showModalOverlay('character-modal');
     updateCharacterFavButton();
 }
 
@@ -885,7 +955,7 @@ function openModModal(cardData) {
         detailSection.style.display = 'none';
     }
 
-    document.getElementById('mod-modal').classList.add('show');
+    showModalOverlay('mod-modal');
     updateModFavButton();
 }
 
@@ -1197,7 +1267,7 @@ function openViewStartModal() {
     document.getElementById('view-modal-title').textContent = currentCardData._filename || '未命名';
     document.getElementById('view-full-content').textContent = currentCardData.content || '暂无内容';
 
-    document.getElementById('view-start-modal').classList.add('show');
+    showModalOverlay('view-start-modal');
 }
 
 function collectSlashRunners() {
@@ -2561,7 +2631,10 @@ function resetModeViews() {
     currentWbStatusTable = '';
     document.getElementById('character-wb-name').value = '';
     document.getElementById('mod-wb-name').value = '';
-    document.querySelectorAll('.modal-overlay').forEach(function(el) { el.classList.remove('show'); });
+    document.querySelectorAll('.modal-overlay').forEach(function(el) {
+        el.classList.remove('show');
+        resetModalOverlayPosition(el);
+    });
     filterTags = {};
     filterSearches = {};
     filterOpen = false;
