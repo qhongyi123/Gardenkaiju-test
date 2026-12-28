@@ -22,11 +22,13 @@ var GARDEN_MODES = {
             "starts/s0023-雌小鬼主教的欠揍日常.json",
             "starts/s0044-夜央悠主教转化几个巡防官玩玩.json",
             "starts/s0067-闲着没事，和女儿来一炮.json",
-            "starts/s0068-逛游乐场遇到熟人，互相插对方女儿.json",
+            "starts/s0068-雏菊总部开放日，妈妈和女儿们淫乱而快乐的一天.json",
             "starts/s101-不小心被卷入纷争后，被迫性转为花园萝莉的我才不会屈服呢！.json",
             "starts/s102-面对大街上随意撸管的痴女大姐姐，彩花：任何邪恶都将被绳之以法！.json",
             "starts/s103-地铁之狼现身！小巡防官危矣！.json",
-            "starts/s104-全民偶像的生日会？琉璃选妃罢了！.json"
+            "starts/s104-全民偶像的生日会？琉璃选妃罢了！.json",
+            "starts/s105-新人巡防官刚进寝室，就被三位娇小巨根前辈下马威沦为专属小女仆.json",
+            "starts/s106-轮休夜晚逛乐园区，去随心馆壁尻口爆开盲盒.json"
         ],
         "submissions": [
             "submissions/sub0013-扮演焰的妻子，玩视觉剥夺.json",
