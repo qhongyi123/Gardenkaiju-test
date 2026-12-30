@@ -28,7 +28,8 @@ var GARDEN_MODES = {
             "starts/s103-地铁之狼现身！小巡防官危矣！.json",
             "starts/s104-全民偶像的生日会？琉璃选妃罢了！.json",
             "starts/s105-新人巡防官刚进寝室，就被三位娇小巨根前辈下马威沦为专属小女仆.json",
-            "starts/s106-轮休夜晚逛乐园区，去随心馆壁尻口爆开盲盒.json"
+            "starts/s106-轮休夜晚逛乐园区，去随心馆壁尻口爆开盲盒.json",
+            "starts/s999-系统功能验证测试场景.json"
         ],
         "submissions": [
             "submissions/sub0013-扮演焰的妻子，玩视觉剥夺.json",
@@ -55,7 +56,8 @@ var GARDEN_MODES = {
             "mods/mod0044-星宫的南海小岛.json",
             "mods/mod0066-花园婚恋法与惩戒法.json",
             "mods/mod0067-彩花的妈妈.json",
-            "mods/mod0069-伪娘设定.json"
+            "mods/mod0069-伪娘设定.json",
+            "mods/mod0070-s0020男娘住客身份.json"
         ],
         "startCollections": [
             "collections/collection-初入花园.json",

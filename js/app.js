@@ -15,10 +15,35 @@ var currentWbStatusTable = '';
 var currentCreatedWbList = [];
 var currentMountedWbList = [];
 
+function isExtendedZoneView() {
+    return hubView.type === 'mod' || hubView.type === 'char_profile';
+}
+
+function getActiveFavType() {
+    if (hubView.type === 'mod') return 'mods';
+    if (hubView.type === 'char_profile') return 'chars';
+    if (hubView.type === 'theme' && hubView.key === '特殊风格' && hubView.sub === '社区二创') return 'subs';
+    return 'starts';
+}
+
+function syncHeaderActionButtons() {
+    var activeTab = document.querySelector('.tab-content.active');
+    var inOpeningHub = Boolean(activeTab && activeTab.id === 'tab3');
+    var detailTrigger = document.getElementById('detail-edit-trigger');
+    var allowDetail = inOpeningHub && isExtendedZoneView();
+    if (detailTrigger) detailTrigger.style.display = allowDetail ? '' : 'none';
+    if (!allowDetail && detailEditMode) {
+        detailEditMode = false;
+        if (detailTrigger) detailTrigger.classList.remove('active');
+    }
+}
+
 function switchTab(tabId) {
+    var target = document.getElementById(tabId);
+    if (!target) return;
     document.querySelectorAll('.tab-content').forEach(function(tab) { tab.classList.remove('active'); });
     document.querySelectorAll('.tab-btn').forEach(function(btn) { btn.classList.remove('active'); });
-    document.getElementById(tabId).classList.add('active');
+    target.classList.add('active');
     var buttons = document.querySelectorAll('.tab-btn');
     var activeBtn = null;
     buttons.forEach(function(btn) {
@@ -37,42 +62,26 @@ function switchTab(tabId) {
         }
     }
 
-    var isCardTab = (tabId === 'tab3' || tabId === 'tab4' || tabId === 'tab6' || tabId === 'tab7');
-    var trigger = document.getElementById('filter-trigger');
-    trigger.style.display = isCardTab ? '' : 'none';
-    var detailTrigger = document.getElementById('detail-edit-trigger');
-    detailTrigger.style.display = (tabId === 'tab6' || tabId === 'tab7') ? '' : 'none';
-    if (tabId !== 'tab6' && tabId !== 'tab7' && detailEditMode) {
-        detailEditMode = false;
-        detailTrigger.classList.remove('active');
+    var isCardTab = (tabId === 'tab3');
+    if (!isCardTab) {
+        closeModal('start-modal');
     }
+    syncHeaderActionButtons();
 
-    if (!isCardTab && filterOpen) {
-        closeFilter();
-    }
     if (tabId === 'tab8') {
         refreshCreatedWorldbooks();
         refreshGlobalWorldbooks();
     }
     if (tabId === 'tab9') Worldview.open();
     if (isCardTab) {
-        if (tabId === 'tab3') {
-            updateFavToggleCount('starts');
-            if (favModeStarts) refreshCurrentCards();
-        } else if (tabId === 'tab4') {
-            updateFavToggleCount('subs');
-            if (favModeSubs) refreshCurrentCards();
-        } else if (tabId === 'tab7') {
-            updateFavToggleCount('mods');
-            if (favModeMods) refreshCurrentCards();
+        syncActiveFavButton();
+        renderStartCards('start-cards-grid');
+        if (hubView.type === 'home') {
+            if (!hubSearchQuery) {
+                applyTab3Scroll(getOpeningDefaultScrollTop());
+            }
         } else {
-            updateFavToggleCount('chars');
-            if (favModeChars) refreshCurrentCards();
-        }
-        if (filterOpen) {
-            document.getElementById('filter-search').value = filterSearches[tabId] || '';
-            buildTagCloud();
-            applyFilter();
+            applyTab3Scroll(0);
         }
     }
 }
@@ -104,11 +113,10 @@ function resolveCollectionItems(collection) {
     return items;
 }
 
-function getCollectionsForTab(tabId) {
-    if (tabId === 'tab3') return startCollectionData;
-    if (tabId === 'tab4') return submissionCollectionData;
-    if (tabId === 'tab7') return modCollectionData;
-    return [];
+function getCollectionsForTab() {
+    if (hubView.type === 'mod') return modCollectionData;
+    if (hubView.type === 'char_profile') return [];
+    return startCollectionData;
 }
 
 function toggleCollection(collectionEl) {
@@ -185,12 +193,255 @@ async function loadCards(mode, files) {
     }));
 }
 
-/* ==================== 开局页：自动轮播横幅 + 分栏目展示 ==================== */
+/* ==================== 开局页：自动轮播横幅 + 影视站式索引 + 首页橱窗 + 二级全量页 ==================== */
+var SHOW_PREVIEW_PLACEHOLDERS = true;
 var START_FEATURED_IDS = [1, 2, 3, 4];
-var START_CHARACTER_TAGS = ['星宫琉璃', '夜樱优香', '神崎澪', '夜央伶', '夜央悠', '彩花', '千奈', '桔梗', '巫依', '噩恋', '社沫爱'];
-var startActiveChannel = 'all';
+var hubView = { type: 'home', key: 'all', sub: 'all' };
+var homeFeaturedChars = [];
 var startHeroTimer = null;
 var startHeroIndex = 0;
+
+var START_DEFAULT_META = {
+    1:   { themes: ['新人推荐', '花园日常'], characters: [], region: '日本' },
+    2:   { themes: ['新人推荐', '花园日常'], characters: [], region: '日本' },
+    3:   { themes: ['新人推荐', '花园日常'], characters: [], region: '日本' },
+    4:   { themes: ['新人推荐', '无脑姦姦姦'], characters: [], region: '日本' },
+    5:   { themes: ['花园日常'], characters: ['千奈', '桔梗'], region: '日本' },
+    9:   { themes: ['花园日常'], characters: ['夜樱优香'], region: '日本' },
+    10:  { themes: ['长线剧情'], characters: [], region: '日本' },
+    11:  { themes: ['长线剧情', '特殊风格'], characters: [], region: '日本', specialTag: '特色玩法与异色' },
+    12:  { themes: ['花园日常', '特殊风格'], characters: ['社沫爱', '夜樱优香'], region: '日本', specialTag: '特色玩法与异色' },
+    13:  { themes: ['花园日常'], characters: ['星宫琉璃'], region: '日本' },
+    14:  { themes: ['花园日常'], characters: ['星宫琉璃'], region: '日本' },
+    16:  { themes: ['花园日常'], characters: ['千岛巫依', '噩恋'], region: '日本' },
+    18:  { themes: ['花园日常'], characters: [], region: '日本' },
+    20:  { themes: ['无脑姦姦姦', '特殊风格'], characters: [], region: '日本', specialTag: '特色玩法与异色' },
+    22:  { themes: ['无脑姦姦姦'], characters: ['神崎澪'], region: '日本' },
+    23:  { themes: ['无脑姦姦姦'], characters: ['夜央伶'], region: '美国' },
+    44:  { themes: ['无脑姦姦姦'], characters: ['夜央悠'], region: '其他' },
+    67:  { themes: ['无脑姦姦姦', '特殊风格'], characters: ['彩花', '白雪'], region: '日本', specialTag: '特色玩法与异色' },
+    68:  { themes: ['无脑姦姦姦', '特殊风格'], characters: ['彩花'], region: '日本', specialTag: '特色玩法与异色' },
+    101: { themes: ['长线剧情', '特殊风格'], characters: [], region: '日本', specialTag: '特色玩法与异色' },
+    102: { themes: ['花园日常'], characters: ['彩花', '白雪'], region: '日本' },
+    103: { themes: ['无脑姦姦姦'], characters: ['彩花', '白雪'], region: '日本' },
+    104: { themes: ['花园日常'], characters: ['星宫琉璃', '焰', '千奈'], region: '日本' },
+    105: { themes: ['无脑姦姦姦'], characters: [], region: '日本' },
+    106: { themes: ['无脑姦姦姦'], characters: [], region: '日本' }
+};
+
+var CHARACTER_ROSTER_INFO = [
+    { name: '彩花', role: '雏菊总部 · 基层巡防官（B栋4023室）' },
+    { name: '白雪', role: '雏菊总部 · 基层巡防官（B栋4023室）' },
+    { name: '星宫琉璃', role: '星宫财阀 · 国民偶像 / 民间引欲人' },
+    { name: '社沫爱', role: '雏菊总部 · 内务巡防长官 / 娱乐区管理者' },
+    { name: '焰', role: '雏菊总部 · 讨伐部队王牌 / 巡防长官' },
+    { name: '神崎澪', role: '雏菊总部 · 最高指挥官 / 巡防员' },
+    { name: '千奈', role: '雏菊总部 · 网络信息部部长 / 巡防长官' },
+    { name: '桔梗', role: '雏菊总部 · 后勤部主管 / 巡防长官' },
+    { name: '夜樱优香', role: '东大周边 · 爆菊网顶流博主 / 民间引欲人' },
+    { name: '千岛巫依', role: '日本影都 · 影子市场元老 / 顶级黑客' },
+    { name: '噩恋', role: '日本影都 · 影子市场元老会成员' },
+    { name: '黑蔷薇', role: '雏菊总部 · 情报分析部档案管理科科长' },
+    { name: '千叶', role: '雏菊总部 · 外勤巡防官（B栋4023室）' },
+    { name: '夜央伶', role: '北美 · 枯萎教会美洲区主教' },
+    { name: '夜央悠', role: '北美 · 枯萎教会加拿大区主教' }
+];
+
+var PORTAL_INDEX_CHARS = ['彩花', '白雪', '星宫琉璃', '社沫爱', '焰', '神崎澪', '夜樱优香', '千岛巫依'];
+
+var CHARACTER_ALIAS_MAP = {
+    '巫依': '千岛巫依',
+    '深红': '焰',
+    '爱': '社沫爱'
+};
+
+var GARDEN_SUB_THEMES = [
+    { id: '无脑姦姦姦', icon: '🔥', label: '无脑姦姦姦', sub: '30 秒入戏 · 高浓度感官与直给爽感' },
+    { id: '花园日常', icon: '🌿', label: '花园日常', sub: '轻松烟火气 · 角色互动与沙盒自由生活' },
+    { id: '长线剧情', icon: '🧭', label: '长线剧情', sub: '强戏剧钩子 · 重大抉择与动态任务线' }
+];
+
+var PREVIEW_PLACEHOLDER_STARTS = [
+    {
+        id: -101,
+        _kind: 'start',
+        isPlaceholder: true,
+        _filename: '[占位] 新人入职体检，被社沫爱看上邀请当秘书',
+        color: 'soft-blue',
+        themes: ['新人推荐', '花园日常'],
+        characters: ['社沫爱'],
+        region: '日本',
+        tags: ['雏菊总部', '巡防官', '社沫爱'],
+        summary: '占位预览 · 雏菊总部医务与体检中心，新人入职体检时引起带队巡防长官社沫爱的注意。',
+        content: '【布局占位卡片】本开局尚在筹备编写中，用于展示「新人推荐 + 初入花园（花园日常） + 社沫爱」多主题落位效果。'
+    },
+    {
+        id: -102,
+        _kind: 'start',
+        isPlaceholder: true,
+        _filename: '[占位] 新人在食堂二楼吃饭，品鉴特色加料料理',
+        color: 'soft-peach',
+        themes: ['花园日常'],
+        characters: [],
+        region: '日本',
+        tags: ['雏菊总部', '食堂二楼', '日常'],
+        summary: '占位预览 · 第一次走上总部食堂二楼，在热心前辈推荐下解锁特色加料菜单与花园币消费日常。',
+        content: '【布局占位卡片】本开局尚在筹备编写中，用于展示「初入花园 → 花园日常」卡片排版。'
+    },
+    {
+        id: -103,
+        _kind: 'start',
+        isPlaceholder: true,
+        _filename: '[占位] 首次逛花冠层娱乐区，学习乐园规矩',
+        color: 'soft-mint',
+        themes: ['新人推荐', '花园日常'],
+        characters: [],
+        region: '日本',
+        tags: ['雏菊总部', '永不凋谢的乐园', '日常'],
+        summary: '占位预览 · 轮休首次踏入花冠层娱乐区，同僚带逛商场区与乐园区并讲解消费与邀约规矩。',
+        content: '【布局占位卡片】本开局尚在筹备编写中，用于展示「新人推荐 + 初入花园」多主题排版。'
+    },
+    {
+        id: -104,
+        _kind: 'start',
+        isPlaceholder: true,
+        _filename: '[占位] 转队讨伐部队，随焰出击讨伐欲魔',
+        color: 'soft-rose',
+        themes: ['花园日常'],
+        characters: ['焰'],
+        region: '日本',
+        tags: ['雏菊总部', '讨伐部队', '焰'],
+        summary: '占位预览 · 刚完成转队报到就遇市区边缘欲魔警报，随讨伐王牌焰整备出击并体验战斗联动。',
+        content: '【布局占位卡片】本开局尚在筹备编写中，用于展示「初入花园 + 焰人物专栏」排版。'
+    },
+    {
+        id: -105,
+        _kind: 'start',
+        isPlaceholder: true,
+        _filename: '[占位] 档案科深夜整理密档，黑蔷薇的私下试探',
+        color: 'soft-lavender',
+        themes: ['花园日常'],
+        characters: ['黑蔷薇'],
+        region: '日本',
+        tags: ['雏菊总部', '情报分析部', '黑蔷薇'],
+        summary: '占位预览 · 深夜留在花萼层档案管理科协助归档，遭遇深不可测的科长黑蔷薇单独问话。',
+        content: '【布局占位卡片】本开局尚在筹备编写中，用于补齐「黑蔷薇」人物专栏排版预览。'
+    },
+    {
+        id: -106,
+        _kind: 'start',
+        isPlaceholder: true,
+        _filename: '[占位] 与千叶搭档巡查神奈川海滨片区',
+        color: 'soft-blue',
+        themes: ['花园日常'],
+        characters: ['千叶'],
+        region: '日本',
+        tags: ['神奈川', '外勤巡防', '千叶'],
+        summary: '占位预览 · 随电波系外勤前辈千叶跨区支援神奈川海滨巡防，体验 L3 地区地图移动与街头趣事。',
+        content: '【布局占位卡片】本开局尚在筹备编写中，用于补齐「千叶」人物专栏与日本神奈川地区预览。'
+    },
+    {
+        id: -107,
+        _kind: 'start',
+        isPlaceholder: true,
+        _filename: '[占位] 影都暗线追踪 · 失踪原液去向调查',
+        color: 'soft-lavender',
+        themes: ['长线剧情'],
+        characters: ['千岛巫依', '噩恋'],
+        region: '日本',
+        tags: ['影子市场', '悬赏调查', '长线剧情'],
+        summary: '占位预览 · 一批异常流失的 LSP 原液指向东京地下影都，持线索踏入影子市场展开多阶段追查。',
+        content: '【布局占位卡片】本开局尚在筹备编写中，用于展示「初入花园（长线剧情）+ 影都角色」排版效果。'
+    },
+    {
+        id: -108,
+        _kind: 'start',
+        isPlaceholder: true,
+        _filename: '[占位] 纽约玫瑰分部 · 曼哈顿街头执勤日常',
+        color: 'soft-peach',
+        themes: ['花园日常'],
+        characters: [],
+        region: '美国',
+        tags: ['美国', '纽约', '玫瑰分部'],
+        summary: '占位预览 · 纽约曼哈顿区地表执勤日常，待 #206 地区-美国设定完成后落稿。',
+        content: '【布局占位卡片】本开局尚在筹备编写中，用于展示「地区索引 → 美国」页面排版效果。'
+    },
+    {
+        id: -109,
+        _kind: 'start',
+        isPlaceholder: true,
+        _filename: '[占位] 哈德逊河谷镇区 · 校园外派采风',
+        color: 'soft-blue',
+        themes: ['花园日常'],
+        characters: [],
+        region: '美国',
+        tags: ['美国', '哈德逊河谷', '乡镇'],
+        summary: '占位预览 · 哈德逊河谷镇区校园与街区巡防日常，待美国地区档案定型后落稿。',
+        content: '【布局占位卡片】本开局尚在筹备编写中，用于展示「地区索引 → 美国」多卡排版效果。'
+    },
+    {
+        id: -110,
+        _kind: 'start',
+        isPlaceholder: true,
+        _filename: '[占位] 兽人世界观 DLC · 异色体验示例',
+        color: 'soft-rose',
+        themes: ['特殊风格'],
+        characters: [],
+        region: '日本',
+        specialTag: '特殊世界观',
+        tags: ['特殊风格', '兽人DLC'],
+        summary: '占位预览 · 联动世界观兽人模式的独立扩展体验示例，归入「特殊风格」专区展示。',
+        content: '【布局占位卡片】本开局尚在筹备编写中，用于展示「特殊风格 → 特殊世界观」子分类。'
+    }
+];
+
+var PREVIEW_PLACEHOLDER_MODS = [
+    {
+        id: -201,
+        _kind: 'mod',
+        isPlaceholder: true,
+        _filename: '[占位] 通用新人巡防官身份模板',
+        color: 'soft-lavender',
+        tags: ['身份', '巡防官'],
+        summary: '占位预览 · 供玩家一键挂载或参考的新人巡防官个人身份设定模板。',
+        content: '【布局占位 Mod】正式身份设定模板编写中，用于展示「Mod 区 → 用户身份设定」的排版效果。'
+    },
+    {
+        id: -202,
+        _kind: 'mod',
+        isPlaceholder: true,
+        _filename: '[占位] 地区与随机事件扩展规则 Mod',
+        color: 'soft-mint',
+        tags: ['规则', '扩展'],
+        summary: '占位预览 · 可选挂载的额外街区事件与玩法规则模块示例。',
+        content: '【布局占位 Mod】正式规则 Mod 编写中，用于展示「Mod 区 → 规则与场景」的排版效果。'
+    }
+];
+
+var PREVIEW_PLACEHOLDER_CHARS = [
+    {
+        id: -301,
+        _kind: 'character',
+        isPlaceholder: true,
+        _filename: '[占位] 扩展角色设定卡 · 雏菊总部示例',
+        author: '筹备中',
+        color: 'soft-peach',
+        tags: ['雏菊总部', '扩展角色'],
+        summary: '占位预览 · 用于展示「人物设定区」中可独立创建与全局挂载的扩展角色世界书卡片。',
+        content: '【布局占位角色设定】正式扩展角色设定编写中，实际角色卡点击后支持一键创建并全局挂载对应世界书。'
+    },
+    {
+        id: -302,
+        _kind: 'character',
+        isPlaceholder: true,
+        _filename: '[占位] 扩展角色设定卡 · 民间/影都示例',
+        author: '筹备中',
+        color: 'soft-lavender',
+        tags: ['影子市场', '扩展角色'],
+        summary: '占位预览 · 民间引欲人或影子市场阵营的社区/扩展人物设定卡排版示例。',
+        content: '【布局占位角色设定】正式扩展角色设定编写中，用于展示人物设定区的多卡网格排版。'
+    }
+];
 
 function stopStartHeroTimer() {
     if (startHeroTimer) {
@@ -221,92 +472,288 @@ function extractCardSummary(card) {
         .replace(/\s+/g, ' ')
         .trim();
     if (!raw) return '';
-    return raw.length > 68 ? raw.slice(0, 68) + '…' : raw;
+    return raw.length > 62 ? raw.slice(0, 62) + '…' : raw;
 }
 
 function getCardTags(card) {
     return Array.isArray(card && card.tags) ? card.tags : [];
 }
 
-function isNewbieStart(card) {
-    if (!card) return false;
-    if (card.section === 'newbie' || card.category === 'newbie' || card.newbie === true) return true;
-    var tags = getCardTags(card);
-    return tags.some(function(t) {
-        return t === '初入花园' || t === '新人' || t === '新手' || t === '新人必玩' || t === '新手必玩' || t === '入门' || t === '巡逻';
-    });
+function normalizeCharacterName(name) {
+    return CHARACTER_ALIAS_MAP[name] || name;
 }
 
-function isOrcSlaveStart(card) {
-    if (!card) return false;
-    if (card.section === 'orc-slave' || card.category === 'orc-slave') return true;
+function resolveStartThemes(card) {
+    if (!card) return [];
+    if (Array.isArray(card.themes) && card.themes.length > 0) {
+        return card.themes.slice();
+    }
+    var def = START_DEFAULT_META[card.id];
+    if (def && Array.isArray(def.themes)) {
+        return def.themes.slice();
+    }
+    var res = [];
     var tags = getCardTags(card);
-    return tags.some(function(t) {
-        return t.indexOf('兽人为奴') >= 0 || t.indexOf('兽人') >= 0;
-    });
+    if (card.section === 'newbie' || card.newbie === true || tags.indexOf('初入花园') >= 0 || tags.indexOf('新人必玩') >= 0) {
+        res.push('新人推荐');
+    }
+    if (tags.indexOf('多阶段任务') >= 0 || tags.indexOf('长线剧情') >= 0 || tags.indexOf('长线任务') >= 0) {
+        res.push('长线剧情');
+    } else if (tags.indexOf('涩涩') >= 0) {
+        res.push('无脑姦姦姦');
+    } else {
+        res.push('花园日常');
+    }
+    return res;
 }
 
-function isFactionDailyStart(card) {
-    if (!card) return false;
-    if (card.section === 'faction' || card.category === 'faction') return true;
-    var tags = getCardTags(card);
-    return tags.some(function(t) {
-        return t === '花园' || t === '枯萎教会' || t === '雏菊总部' || t === '堕天使' || t === '巡防官';
-    });
+function isIntoGardenCard(card) {
+    if (!card || card._kind !== 'start') return false;
+    var t = resolveStartThemes(card);
+    return t.indexOf('无脑姦姦姦') >= 0 || t.indexOf('花园日常') >= 0 || t.indexOf('长线剧情') >= 0;
 }
 
-function getMatchedCharacters(card) {
-    var tags = getCardTags(card);
+function getSpecialSubTag(card) {
+    if (!card) return '';
+    if (card._kind === 'submission') return '社区二创';
+    if (card.specialTag) return card.specialTag;
+    var def = START_DEFAULT_META[card.id];
+    if (def && def.specialTag) return def.specialTag;
+    if (resolveStartThemes(card).indexOf('特殊风格') >= 0) return '特色玩法与异色';
+    return '';
+}
+
+function resolveStartRegion(card) {
+    if (!card) return '日本';
+    if (card.region) return card.region;
+    var def = START_DEFAULT_META[card.id];
+    if (def && def.region) return def.region;
+    var head = String(card.content || '').slice(0, 120);
+    if (head.indexOf('纽约') >= 0 || head.indexOf('美国') >= 0 || head.indexOf('曼哈顿') >= 0 || head.indexOf('哈德逊') >= 0) {
+        return '美国';
+    }
+    if (head.indexOf('加拿大') >= 0) return '其他';
+    return '日本';
+}
+
+function resolveStartCharacters(card) {
+    if (!card) return [];
     var hits = [];
-    START_CHARACTER_TAGS.forEach(function(name) {
-        if (tags.indexOf(name) >= 0) hits.push(name);
+    function addChar(n) {
+        if (!n) return;
+        var norm = normalizeCharacterName(String(n).trim());
+        if (norm && hits.indexOf(norm) < 0) hits.push(norm);
+    }
+    if (Array.isArray(card.characters) && card.characters.length > 0) {
+        card.characters.forEach(addChar);
+        return hits;
+    }
+    var def = START_DEFAULT_META[card.id];
+    if (def && Array.isArray(def.characters)) {
+        def.characters.forEach(addChar);
+        return hits;
+    }
+    var known = CHARACTER_ROSTER_INFO.map(function(c) { return c.name; });
+    getCardTags(card).forEach(function(t) {
+        var norm = normalizeCharacterName(t);
+        if (known.indexOf(norm) >= 0) addChar(norm);
     });
-    if (card && card.character && hits.indexOf(card.character) < 0 && START_CHARACTER_TAGS.indexOf(card.character) >= 0) {
-        hits.unshift(card.character);
+    if (card.character) {
+        var normC = normalizeCharacterName(card.character);
+        if (known.indexOf(normC) >= 0) addChar(normC);
     }
     return hits;
 }
 
+function getModSubTopic(card) {
+    if (!card) return '规则与场景';
+    if (card.modCategory) return card.modCategory;
+    var name = String(card._filename || '');
+    var tags = getCardTags(card);
+    if (tags.indexOf('身份') >= 0 || name.indexOf('用户的设定') >= 0 || name.indexOf('身份') >= 0 || name.indexOf('彩花的妈妈') >= 0) {
+        return '用户身份设定';
+    }
+    return '规则与场景';
+}
+
+function getStartsPool() {
+    var list = startCardsData.slice();
+    if (SHOW_PREVIEW_PLACEHOLDERS && activeMode === 'patrol') {
+        list = list.concat(PREVIEW_PLACEHOLDER_STARTS);
+    }
+    return list;
+}
+
+function getSpecialStylePool() {
+    var starts = getStartsPool().filter(function(c) { return Boolean(getSpecialSubTag(c)); });
+    return starts.concat(submissionCardsData.slice());
+}
+
+function getModsPool() {
+    var list = modCardsData.slice();
+    if (SHOW_PREVIEW_PLACEHOLDERS && activeMode === 'patrol') {
+        list = list.concat(PREVIEW_PLACEHOLDER_MODS);
+    }
+    return list;
+}
+
+function getCharsPool() {
+    var list = characterCardsData.slice();
+    if (SHOW_PREVIEW_PLACEHOLDERS && activeMode === 'patrol') {
+        list = list.concat(PREVIEW_PLACEHOLDER_CHARS);
+    }
+    return list;
+}
+
+function getThemeChipMeta(themeName) {
+    if (themeName === '新人推荐') return { cls: 'theme-newbie', text: '🌱 新人推荐' };
+    if (themeName === '无脑姦姦姦') return { cls: 'theme-nsfw', text: '🔥 无脑姦姦姦' };
+    if (themeName === '花园日常') return { cls: 'theme-daily', text: '🌿 花园日常' };
+    if (themeName === '长线剧情') return { cls: 'theme-story', text: '🧭 长线剧情' };
+    if (themeName === '特殊风格') return { cls: 'theme-special', text: '🎭 特殊风格' };
+    return { cls: 'theme-daily', text: themeName };
+}
+
 function getHeroBadgeText(card) {
-    if (isNewbieStart(card)) return '🌱 初入花园';
-    if (isOrcSlaveStart(card)) return '🐺 兽人为奴';
-    var chars = getMatchedCharacters(card);
-    if (chars.length > 0) return '⭐ 角色专栏 · ' + chars[0];
+    var themes = resolveStartThemes(card);
+    if (themes.length > 0) {
+        return themes.slice(0, 2).map(function(t) { return getThemeChipMeta(t).text; }).join(' · ');
+    }
     return '✨ 精选推荐';
 }
 
 function pickFeaturedStarts(dataArray) {
+    var realOnly = dataArray.filter(function(c) { return c && !c.isPlaceholder; });
     var picked = [];
-    dataArray.forEach(function(card) {
-        if (card && card.featured === true) picked.push(card);
+    realOnly.forEach(function(card) {
+        if (card.featured === true) picked.push(card);
     });
     START_FEATURED_IDS.forEach(function(id) {
-        var found = dataArray.find(function(c) { return c.id === id; });
+        var found = realOnly.find(function(c) { return c.id === id; });
         if (found && picked.indexOf(found) < 0) picked.push(found);
     });
-    dataArray.forEach(function(card) {
+    realOnly.forEach(function(card) {
         if (picked.length < 4 && picked.indexOf(card) < 0) picked.push(card);
     });
     return picked.slice(0, 5);
 }
 
-function buildCompactCardHtml(card, extraBadge) {
+function pickGardenPreview(list) {
+    var picked = [];
+    ['无脑姦姦姦', '花园日常', '长线剧情'].forEach(function(sub) {
+        var found = list.find(function(c) { return !c.isPlaceholder && resolveStartThemes(c).indexOf(sub) >= 0 && picked.indexOf(c) < 0; });
+        if (!found) found = list.find(function(c) { return resolveStartThemes(c).indexOf(sub) >= 0 && picked.indexOf(c) < 0; });
+        if (found) picked.push(found);
+    });
+    list.forEach(function(c) {
+        if (picked.length < 3 && picked.indexOf(c) < 0) picked.push(c);
+    });
+    return picked.slice(0, 3);
+}
+
+function buildGardenCarouselList(gardenList) {
+    var ordered = pickGardenPreview(gardenList);
+    gardenList.forEach(function(c) {
+        if (ordered.indexOf(c) < 0) ordered.push(c);
+    });
+    return ordered;
+}
+
+function pickRandomHomeCharacters(charBuckets, forceReshuffle) {
+    var available = [];
+    CHARACTER_ROSTER_INFO.forEach(function(info) {
+        if (charBuckets[info.name] && charBuckets[info.name].length > 0) available.push(info.name);
+    });
+    Object.keys(charBuckets).forEach(function(n) {
+        if (available.indexOf(n) < 0 && charBuckets[n].length > 0) available.push(n);
+    });
+    if (available.length <= 3) {
+        homeFeaturedChars = available.slice();
+        return homeFeaturedChars;
+    }
+    if (!forceReshuffle && homeFeaturedChars.length === 3 &&
+        homeFeaturedChars.every(function(n) { return available.indexOf(n) >= 0; })) {
+        return homeFeaturedChars;
+    }
+    var prev = homeFeaturedChars.slice();
+    var others = available.filter(function(n) { return prev.indexOf(n) < 0; });
+    function shuffle(arr) {
+        var copy = arr.slice();
+        for (var i = copy.length - 1; i > 0; i--) {
+            var j = Math.floor(Math.random() * (i + 1));
+            var tmp = copy[i]; copy[i] = copy[j]; copy[j] = tmp;
+        }
+        return copy;
+    }
+    var picked = shuffle(others).slice(0, 3);
+    if (picked.length < 3) {
+        var rest = shuffle(prev);
+        rest.forEach(function(n) {
+            if (picked.length < 3 && picked.indexOf(n) < 0) picked.push(n);
+        });
+    }
+    homeFeaturedChars = picked;
+    return homeFeaturedChars;
+}
+
+function buildCompactCardHtml(card, options) {
+    options = options || {};
     var tone = getCardToneClass(card.color);
+    var isPlaceholder = Boolean(card.isPlaceholder);
+    var kind = card._kind || 'start';
     var title = escapeHtml(card._filename || '未命名');
     var summary = escapeHtml(extractCardSummary(card));
-    var tags = getCardTags(card).slice(0, 3);
-    var html = '<div class="sc-card ' + tone + '" data-id="' + card.id + '">';
+    var tags = getCardTags(card);
+
+    var html = '<div class="sc-card ' + tone + (isPlaceholder ? ' is-placeholder' : '') + '" data-id="' + card.id + '" data-kind="' + escapeHtml(kind) + '">';
     html += '<div class="sc-body">';
+    html += '<div class="sc-title-row">';
     html += '<div class="sc-title">' + title + '</div>';
+    if (isPlaceholder) {
+        html += '<span class="sc-placeholder-badge">占位预览</span>';
+    }
+    html += '</div>';
     if (summary) html += '<div class="sc-desc">' + summary + '</div>';
     html += '<div class="sc-meta">';
-    if (extraBadge) html += '<span class="sc-badge">' + escapeHtml(extraBadge) + '</span>';
-    tags.forEach(function(tag) {
+
+    if (kind === 'start') {
+        var themes = resolveStartThemes(card);
+        themes.slice(0, 2).forEach(function(t) {
+            var meta = getThemeChipMeta(t);
+            html += '<span class="sc-theme-chip ' + meta.cls + '">' + escapeHtml(meta.text) + '</span>';
+        });
+        if (options.showRegion) {
+            html += '<span class="sc-theme-chip theme-region">📍 ' + escapeHtml(resolveStartRegion(card)) + '</span>';
+        }
+        var chars = resolveStartCharacters(card);
+        if (options.showChars !== false && chars.length > 0) {
+            html += '<span class="sc-tag">⭐ ' + escapeHtml(chars[0]) + '</span>';
+        }
+    } else if (kind === 'submission') {
+        html += '<span class="sc-theme-chip theme-fanwork">✨ 社区二创</span>';
+        if (card.author) {
+            html += '<span class="sc-author-chip">✎ ' + escapeHtml(card.author) + '</span>';
+        }
+    } else if (kind === 'mod') {
+        html += '<span class="sc-theme-chip theme-mod">🧩 ' + escapeHtml(getModSubTopic(card)) + '</span>';
+        if (card.author) {
+            html += '<span class="sc-author-chip">✎ ' + escapeHtml(card.author) + '</span>';
+        }
+    } else if (kind === 'character') {
+        html += '<span class="sc-theme-chip theme-char">📋 人物设定</span>';
+        if (card.author) {
+            html += '<span class="sc-author-chip">✎ ' + escapeHtml(card.author) + '</span>';
+        }
+    }
+
+    var maxTags = kind === 'start' ? 1 : 2;
+    tags.slice(0, maxTags).forEach(function(tag) {
         html += '<span class="sc-tag">#' + escapeHtml(tag) + '</span>';
     });
     html += '</div></div>';
+
     if (card.image) {
-        html += '<div class="sc-thumb"><img src="' + escapeHtml(card.image) + '" alt="" loading="lazy"></div>';
+        html += '<div class="sc-thumb"><img src="' + escapeHtml(card.image) + '" alt="" loading="lazy" onload="this.parentElement.style.display=\'block\'" onerror="this.parentElement.style.display=\'none\'"></div>';
     }
     html += '</div>';
     return html;
@@ -322,159 +769,635 @@ function buildStartsSectionHtml(title, subtitle, bodyHtml) {
     '</section>';
 }
 
-function renderStartsShowcase(container, dataArray, collectionData) {
-    stopStartHeroTimer();
-    container.classList.add('starts-showcase');
+function applySearchFilter(list, searchText) {
+    var q = (searchText || '').trim().toLowerCase();
+    if (!q) return list.slice();
+    return list.filter(function(c) {
+        if (c._filename && c._filename.toLowerCase().indexOf(q) >= 0) return true;
+        if (c.summary && c.summary.toLowerCase().indexOf(q) >= 0) return true;
+        if (c.author && c.author.toLowerCase().indexOf(q) >= 0) return true;
+        if (c.content && c.content.toLowerCase().indexOf(q) >= 0) return true;
+        var tags = getCardTags(c);
+        if (tags.some(function(t) { return t.toLowerCase().indexOf(q) >= 0; })) return true;
+        if (c._kind === 'start') {
+            if (resolveStartRegion(c).toLowerCase().indexOf(q) >= 0) return true;
+            if (resolveStartCharacters(c).some(function(ch) { return ch.toLowerCase().indexOf(q) >= 0; })) return true;
+        }
+        return false;
+    });
+}
 
-    var featured = pickFeaturedStarts(dataArray);
-    var newbieList = dataArray.filter(isNewbieStart);
-    var orcList = dataArray.filter(isOrcSlaveStart);
-    var factionList = dataArray.filter(isFactionDailyStart);
+var savedHomeScrollTop = null;
+var savedHomeCarouselScrolls = {};
 
-    var charGroups = {};
-    var charCardCount = 0;
-    dataArray.forEach(function(card) {
-        var chars = getMatchedCharacters(card);
-        if (chars.length > 0) {
-            charCardCount++;
-            var key = chars[0];
-            if (!charGroups[key]) charGroups[key] = [];
-            charGroups[key].push(card);
+function syncPortalToolbarVisibility() {
+    var toolbar = document.getElementById('portal-toolbar');
+    if (!toolbar) return;
+    toolbar.style.display = hubView.type === 'home' ? '' : 'none';
+}
+
+function getOpeningDefaultScrollTop() {
+    var tab3 = document.getElementById('tab3');
+    var toolbar = document.getElementById('portal-toolbar');
+    if (!tab3 || !toolbar) return 0;
+    var tabRect = tab3.getBoundingClientRect();
+    var barRect = toolbar.getBoundingClientRect();
+    if (!barRect.height) return 0;
+    return Math.max(0, Math.round((barRect.bottom - tabRect.top) + tab3.scrollTop + 4));
+}
+
+function applyTab3Scroll(targetTop) {
+    var tab3 = document.getElementById('tab3');
+    if (!tab3) return;
+    var y = Math.max(0, Math.round(targetTop || 0));
+    tab3.scrollTop = y;
+    requestAnimationFrame(function() {
+        var el = document.getElementById('tab3');
+        if (el) el.scrollTop = y;
+    });
+}
+
+function captureHomeCarouselScrolls() {
+    var grid = document.getElementById('start-cards-grid');
+    if (!grid) return;
+    grid.querySelectorAll('.portal-subblock[data-carousel-key]').forEach(function(blk) {
+        var k = blk.getAttribute('data-carousel-key');
+        var tr = blk.querySelector('.portal-carousel-track');
+        if (k && tr) savedHomeCarouselScrolls[k] = tr.scrollLeft;
+    });
+}
+
+function restoreHomeCarouselScrolls(container) {
+    if (!container) return;
+    container.querySelectorAll('.portal-subblock[data-carousel-key]').forEach(function(blk) {
+        var k = blk.getAttribute('data-carousel-key');
+        var tr = blk.querySelector('.portal-carousel-track');
+        if (k && tr && typeof savedHomeCarouselScrolls[k] === 'number') {
+            var prevBehavior = tr.style.scrollBehavior;
+            tr.style.scrollBehavior = 'auto';
+            tr.scrollLeft = savedHomeCarouselScrolls[k];
+            tr.style.scrollBehavior = prevBehavior;
         }
     });
-    var charNames = Object.keys(charGroups).sort(function(a, b) {
-        return charGroups[b].length - charGroups[a].length;
-    });
+}
 
-    var collections = Array.isArray(collectionData) ? collectionData : [];
-    var html = '';
+function saveHomeScrollState() {
+    var tab3 = document.getElementById('tab3');
+    if (tab3) savedHomeScrollTop = tab3.scrollTop;
+    captureHomeCarouselScrolls();
+}
 
-    // 1. 顶部自动轮播横幅
-    if (featured.length > 0) {
-        if (startHeroIndex >= featured.length) startHeroIndex = 0;
-        html += '<div class="starts-hero" id="starts-hero">';
-        html += '<div class="starts-hero-track" id="starts-hero-track" style="transform:translateX(-' + (startHeroIndex * 100) + '%)">';
-        featured.forEach(function(card) {
-            var tone = getCardToneClass(card.color);
-            var summary = escapeHtml(extractCardSummary(card));
-            var tags = getCardTags(card).slice(0, 3);
-            html += '<div class="starts-hero-slide ' + tone + '" data-id="' + card.id + '">';
-            if (card.image) {
-                html += '<img class="starts-hero-bg" src="' + escapeHtml(card.image) + '" alt="">';
-            }
-            html += '<span class="starts-hero-badge">' + escapeHtml(getHeroBadgeText(card)) + '</span>';
-            html += '<div class="starts-hero-title">' + escapeHtml(card._filename || '未命名') + '</div>';
-            if (summary) html += '<div class="starts-hero-desc">' + summary + '</div>';
-            html += '<div class="starts-hero-footer">';
-            html += '<div class="starts-hero-tags">';
-            tags.forEach(function(t) {
-                html += '<span class="starts-hero-tag">#' + escapeHtml(t) + '</span>';
-            });
-            html += '</div>';
-            html += '<span class="starts-hero-cta">查看开局 →</span>';
-            html += '</div></div>';
+function navigateHub(type, key, sub) {
+    var prevType = hubView.type;
+    var nextType = type || 'home';
+    if (prevType === 'home' && nextType !== 'home') {
+        saveHomeScrollState();
+    }
+    if (nextType !== prevType && hubSearchQuery) {
+        hubSearchQuery = '';
+        var input = document.getElementById('portal-search-input');
+        var clearBtn = document.getElementById('portal-search-clear');
+        if (input) input.value = '';
+        if (clearBtn) clearBtn.style.display = 'none';
+    }
+    hubView = {
+        type: nextType,
+        key: key || 'all',
+        sub: sub || 'all'
+    };
+    syncHeaderActionButtons();
+    syncActiveFavButton();
+    var container = document.getElementById('start-cards-grid');
+    if (container) {
+        renderUnifiedOpeningHub(container);
+        if (prevType !== 'home' && nextType === 'home') {
+            restoreHomeCarouselScrolls(container);
+            var restoreTop = savedHomeScrollTop !== null ? savedHomeScrollTop : getOpeningDefaultScrollTop();
+            applyTab3Scroll(restoreTop);
+        } else if (nextType === 'home') {
+            applyTab3Scroll(getOpeningDefaultScrollTop());
+        } else {
+            applyTab3Scroll(0);
+        }
+    }
+}
+
+function buildPortalHeroHtml(featured) {
+    if (!featured || featured.length === 0) return '';
+    if (startHeroIndex >= featured.length) startHeroIndex = 0;
+    var html = '<div class="starts-hero" id="starts-hero">';
+    html += '<div class="starts-hero-track" id="starts-hero-track" style="transform:translateX(-' + (startHeroIndex * 100) + '%)">';
+    featured.forEach(function(card) {
+        var tone = getCardToneClass(card.color);
+        var summary = escapeHtml(extractCardSummary(card));
+        var tags = getCardTags(card).slice(0, 3);
+        html += '<div class="starts-hero-slide ' + tone + '" data-id="' + card.id + '" data-kind="start">';
+        if (card.image) {
+            html += '<img class="starts-hero-bg" src="' + escapeHtml(card.image) + '" alt="">';
+        }
+        html += '<span class="starts-hero-badge">' + escapeHtml(getHeroBadgeText(card)) + '</span>';
+        html += '<div class="starts-hero-title">' + escapeHtml(card._filename || '未命名') + '</div>';
+        if (summary) html += '<div class="starts-hero-desc">' + summary + '</div>';
+        html += '<div class="starts-hero-footer">';
+        html += '<div class="starts-hero-tags">';
+        tags.forEach(function(t) {
+            html += '<span class="starts-hero-tag">#' + escapeHtml(t) + '</span>';
         });
         html += '</div>';
-        if (featured.length > 1) {
-            html += '<button type="button" class="starts-hero-nav starts-hero-prev" aria-label="上一张">‹</button>';
-            html += '<button type="button" class="starts-hero-nav starts-hero-next" aria-label="下一张">›</button>';
-            html += '<div class="starts-hero-dots">';
-            featured.forEach(function(_, i) {
-                html += '<button type="button" class="starts-hero-dot' + (i === startHeroIndex ? ' active' : '') + '" data-slide="' + i + '" aria-label="第 ' + (i + 1) + ' 张"></button>';
-            });
-            html += '</div>';
-        }
-        html += '</div>';
-    }
-
-    // 2. 栏目快捷导航
-    var channels = [
-        { id: 'all', label: '全部栏目', count: dataArray.length },
-        { id: 'newbie', label: '🌱 初入花园', count: newbieList.length },
-        { id: 'orc', label: '🐺 兽人为奴', count: orcList.length },
-        { id: 'faction', label: '🎭 阵营与日常', count: factionList.length },
-        { id: 'char', label: '⭐ 角色专栏', count: charCardCount }
-    ];
-    if (collections.length > 0) {
-        channels.push({ id: 'collections', label: '📦 主题合集', count: collections.length });
-    }
-
-    html += '<div class="starts-channel-nav" role="tablist" aria-label="开局栏目">';
-    channels.forEach(function(ch) {
-        var active = startActiveChannel === ch.id ? ' active' : '';
-        html += '<button type="button" class="starts-channel-pill' + active + '" data-channel="' + ch.id + '">' +
-            ch.label + '<span class="starts-channel-count">' + ch.count + '</span></button>';
+        html += '<span class="starts-hero-cta">查看开局 →</span>';
+        html += '</div></div>';
     });
     html += '</div>';
-
-    // 3. 分栏目内容
-    function show(id) {
-        return startActiveChannel === 'all' || startActiveChannel === id;
-    }
-
-    if (show('newbie')) {
-        var newbieBody = newbieList.length > 0
-            ? '<div class="starts-section-grid">' + newbieList.map(function(c) { return buildCompactCardHtml(c, '初入花园'); }).join('') + '</div>'
-            : '<div class="starts-empty-box">「初入花园」开局筹备中。</div>';
-        html += buildStartsSectionHtml('🌱 初入花园', '1–4 号 · 适合首次体验世界观与巡防官流程', newbieBody);
-    }
-
-    if (show('orc')) {
-        var orcBody = orcList.length > 0
-            ? '<div class="starts-section-grid">' + orcList.map(function(c) { return buildCompactCardHtml(c, '兽人世界观'); }).join('') + '</div>'
-            : '<div class="starts-empty-box">「兽人为奴」栏目已就绪，暂无对应开局。后续在开局 JSON 添加标签 <b>兽人为奴</b> 或字段 <b>"section": "orc-slave"</b> 即可自动归入此栏。</div>';
-        html += buildStartsSectionHtml('🐺 兽人为奴', '联动世界观「兽人为奴」模式', orcBody);
-    }
-
-    if (show('collections') && collections.length > 0) {
-        var colHtml = '<div class="starts-collections-wrap">';
-        collections.forEach(function(collection, idx) {
-            colHtml += renderCollectionCard(collection, idx, 'tab3');
+    if (featured.length > 1) {
+        html += '<button type="button" class="starts-hero-nav starts-hero-prev" aria-label="上一张">‹</button>';
+        html += '<button type="button" class="starts-hero-nav starts-hero-next" aria-label="下一张">›</button>';
+        html += '<div class="starts-hero-dots">';
+        featured.forEach(function(_, i) {
+            html += '<button type="button" class="starts-hero-dot' + (i === startHeroIndex ? ' active' : '') + '" data-slide="' + i + '" aria-label="第 ' + (i + 1) + ' 张"></button>';
         });
-        colHtml += '</div>';
-        html += buildStartsSectionHtml('📦 主题合集', '点击展开合集内开局', colHtml);
+        html += '</div>';
     }
+    html += '</div>';
+    return html;
+}
 
-    if (show('char')) {
-        var charBody = '';
-        if (charNames.length > 0) {
-            charNames.forEach(function(name) {
-                charBody += '<div class="starts-char-group">';
-                charBody += '<div class="starts-char-label">⭐ ' + escapeHtml(name) + ' · ' + charGroups[name].length + ' 篇</div>';
-                charBody += '<div class="starts-section-grid">' + charGroups[name].map(function(c) { return buildCompactCardHtml(c, ''); }).join('') + '</div>';
-                charBody += '</div>';
+function buildPortalIndexHtml() {
+    var html = '<nav class="portal-index" aria-label="分类索引">';
+
+    // 列 1：主题
+    html += '<div class="portal-index-col">';
+    html += '<div class="portal-index-head">';
+    html += '<h3 class="portal-index-title">主题</h3>';
+    html += '<button type="button" class="portal-index-all" data-nav-type="theme" data-nav-key="all" data-nav-sub="all">全部 ›</button>';
+    html += '</div>';
+    html += '<div class="portal-index-links cols-theme">';
+    html += '<button type="button" class="portal-index-link is-major" data-nav-type="theme" data-nav-key="新人推荐" data-nav-sub="all">新人推荐</button>';
+    html += '<button type="button" class="portal-index-link is-major" data-nav-type="theme" data-nav-key="初入花园" data-nav-sub="all">初入花园</button>';
+    html += '<button type="button" class="portal-index-link is-major" data-nav-type="theme" data-nav-key="特殊风格" data-nav-sub="all">特殊风格</button>';
+    html += '<button type="button" class="portal-index-link" data-nav-type="theme" data-nav-key="特殊风格" data-nav-sub="社区二创">二创投稿</button>';
+    html += '<button type="button" class="portal-index-link" data-nav-type="theme" data-nav-key="初入花园" data-nav-sub="无脑姦姦姦">无脑姦姦姦</button>';
+    html += '<button type="button" class="portal-index-link" data-nav-type="theme" data-nav-key="初入花园" data-nav-sub="花园日常">花园日常</button>';
+    html += '<button type="button" class="portal-index-link" data-nav-type="theme" data-nav-key="初入花园" data-nav-sub="长线剧情">长线剧情</button>';
+    html += '</div>';
+    html += '</div>';
+
+    // 列 2：角色
+    html += '<div class="portal-index-col">';
+    html += '<div class="portal-index-head">';
+    html += '<h3 class="portal-index-title">角色</h3>';
+    html += '<button type="button" class="portal-index-all" data-nav-type="character" data-nav-key="all" data-nav-sub="all">全部 ›</button>';
+    html += '</div>';
+    html += '<div class="portal-index-links cols-char">';
+    PORTAL_INDEX_CHARS.forEach(function(name) {
+        html += '<button type="button" class="portal-index-link" data-nav-type="character" data-nav-key="' + escapeHtml(name) + '" data-nav-sub="all">' + escapeHtml(name) + '</button>';
+    });
+    html += '</div>';
+    html += '</div>';
+
+    // 列 3：地区
+    html += '<div class="portal-index-col">';
+    html += '<div class="portal-index-head">';
+    html += '<h3 class="portal-index-title">地区</h3>';
+    html += '<button type="button" class="portal-index-all" data-nav-type="region" data-nav-key="all" data-nav-sub="all">全部 ›</button>';
+    html += '</div>';
+    html += '<div class="portal-index-links cols-region">';
+    html += '<button type="button" class="portal-index-link is-major" data-nav-type="region" data-nav-key="日本" data-nav-sub="all">日本</button>';
+    html += '<button type="button" class="portal-index-link is-major" data-nav-type="region" data-nav-key="美国" data-nav-sub="all">美国</button>';
+    html += '</div>';
+    html += '</div>';
+
+    // 列 4：额外内容
+    html += '<div class="portal-index-col">';
+    html += '<div class="portal-index-head">';
+    html += '<h3 class="portal-index-title">额外内容</h3>';
+    html += '</div>';
+    html += '<div class="portal-index-links cols-extra">';
+    html += '<button type="button" class="portal-index-link is-major" data-nav-type="char_profile" data-nav-key="all" data-nav-sub="all">人物设定</button>';
+    html += '<button type="button" class="portal-index-link is-major" data-nav-type="mod" data-nav-key="all" data-nav-sub="all">Mod</button>';
+    html += '</div>';
+    html += '</div>';
+
+    html += '</nav>';
+    return html;
+}
+
+function buildSubHeaderHtml(title, desc, countText, isZone) {
+    return '<div class="portal-sub-header' + (isZone ? ' is-zone' : '') + '">' +
+        '<div class="portal-sub-left">' +
+            '<button type="button" class="portal-back-btn" id="portal-back-home">‹ 返回开局大厅</button>' +
+            '<div class="portal-sub-title-wrap">' +
+                '<h3 class="portal-sub-title">' + title + '</h3>' +
+                (desc ? '<span class="portal-sub-desc">' + escapeHtml(desc) + '</span>' : '') +
+            '</div>' +
+        '</div>' +
+        (countText ? '<span class="portal-sub-count">' + escapeHtml(countText) + '</span>' : '') +
+    '</div>';
+}
+
+function renderUnifiedOpeningHub(container) {
+    stopStartHeroTimer();
+    container.classList.add('starts-showcase');
+    bindPortalToolbar();
+    syncPortalToolbarVisibility();
+    syncActiveFavButton();
+
+    var startsPool = getStartsPool();
+    var subsPool = submissionCardsData.slice();
+    var specialPool = getSpecialStylePool();
+    var modsPool = getModsPool();
+    var charsPool = getCharsPool();
+
+    var charBucketsAll = {};
+    startsPool.forEach(function(c) {
+        resolveStartCharacters(c).forEach(function(ch) {
+            if (!charBucketsAll[ch]) charBucketsAll[ch] = [];
+            charBucketsAll[ch].push(c);
+        });
+    });
+
+    var searchText = (hubSearchQuery || '').trim();
+    var hasActiveSearch = Boolean(searchText);
+
+    var html = '';
+
+    if (hubView.type === 'home') {
+        // 1. 顶部自动轮播横幅（搜索时收起让位给搜索结果）
+        var featured = pickFeaturedStarts(startCardsData);
+        if (!hasActiveSearch) {
+            html += buildPortalHeroHtml(featured);
+        }
+
+        // 2. 四列分类索引
+        html += buildPortalIndexHtml();
+
+        // 若首页开启了搜索，展示全站四类联合检索结果
+        if (hasActiveSearch) {
+            var matchedStarts = applySearchFilter(startsPool.concat(subsPool), searchText);
+            var matchedChars = applySearchFilter(charsPool, searchText);
+            var matchedMods = applySearchFilter(modsPool, searchText);
+            var totalMatched = matchedStarts.length + matchedChars.length + matchedMods.length;
+
+            html += '<div class="starts-filter-bar">' +
+                '<span>🔍 搜索「' + escapeHtml(searchText) + '」：共 <b>' + totalMatched + '</b> 项</span>' +
+                '<button type="button" class="starts-filter-clear" id="starts-filter-clear">清除搜索</button>' +
+            '</div>';
+
+            if (totalMatched === 0) {
+                html += '<div class="starts-empty-box">未找到匹配的开局、人物设定或 Mod，换个关键词试试。</div>';
+            } else {
+                if (matchedStarts.length > 0) {
+                    html += buildStartsSectionHtml('📖 开局与投稿', '共 ' + matchedStarts.length + ' 篇', '<div class="starts-section-grid">' + matchedStarts.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>');
+                }
+                if (matchedChars.length > 0) {
+                    html += buildStartsSectionHtml('📋 人物设定', '共 ' + matchedChars.length + ' 项', '<div class="starts-section-grid">' + matchedChars.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>');
+                }
+                if (matchedMods.length > 0) {
+                    html += buildStartsSectionHtml('🧩 Mod', '共 ' + matchedMods.length + ' 项', '<div class="starts-section-grid">' + matchedMods.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>');
+                }
+            }
+        } else {
+            // 3. 主题区（新人推荐 / 初入花园 / 特殊风格，支持左右轮换与拖动）
+            var newbieList = startsPool.filter(function(c) { return resolveStartThemes(c).indexOf('新人推荐') >= 0; });
+            var gardenList = startsPool.filter(isIntoGardenCard);
+            var gardenCarousel = buildGardenCarouselList(gardenList);
+
+            html += '<section class="portal-block">';
+            html += '<div class="portal-block-head">' +
+                '<div class="portal-block-title-wrap">' +
+                    '<h2 class="portal-block-title">📂 主题区</h2>' +
+                '</div>' +
+                '<button type="button" class="portal-more-btn" data-nav-type="theme" data-nav-key="all" data-nav-sub="all">全部主题 ›</button>' +
+            '</div>';
+
+            var themeShowcases = [
+                { key: '新人推荐', title: '🌱 新人推荐', total: newbieList.length, items: newbieList },
+                { key: '初入花园', title: '🌸 初入花园', total: gardenList.length, items: gardenCarousel },
+                { key: '特殊风格', title: '🎭 特殊风格', total: specialPool.length, items: specialPool }
+            ];
+            themeShowcases.forEach(function(sec) {
+                html += '<div class="portal-subblock" data-carousel="1" data-carousel-key="' + escapeHtml(sec.key) + '">';
+                html += '<div class="portal-subblock-head">' +
+                    '<div class="portal-subblock-title-wrap">' +
+                        '<h3 class="portal-subblock-title">' + sec.title + '</h3>' +
+                    '</div>' +
+                    '<div class="portal-subblock-actions">' +
+                        '<div class="portal-carousel-controls">' +
+                            '<button type="button" class="portal-scroll-btn" data-scroll-dir="-1" aria-label="向左滚动">‹</button>' +
+                            '<button type="button" class="portal-scroll-btn" data-scroll-dir="1" aria-label="向右滚动">›</button>' +
+                        '</div>' +
+                        '<button type="button" class="portal-more-btn" data-nav-type="theme" data-nav-key="' + sec.key + '" data-nav-sub="all">查看全部 (' + sec.total + ') ›</button>' +
+                    '</div>' +
+                '</div>';
+                if (sec.items.length > 0) {
+                    html += '<div class="portal-carousel-track">' + sec.items.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>';
+                } else {
+                    html += '<div class="starts-empty-box">该主题开局筹备中。</div>';
+                }
+                html += '</div>';
+            });
+            html += '</section>';
+
+            // 4. 人物区（竖向展示：上面放人物，下面放开局，一横排最多 3 位角色）
+            var randomChars = pickRandomHomeCharacters(charBucketsAll, false);
+            var charTones = ['tone-green', 'tone-lavender', 'tone-peach', 'tone-blue', 'tone-rose'];
+            html += '<section class="portal-block">';
+            html += '<div class="portal-block-head">' +
+                '<div class="portal-block-title-wrap">' +
+                    '<h2 class="portal-block-title">⭐ 人物区</h2>' +
+                '</div>' +
+                '<div class="portal-block-actions">' +
+                    '<button type="button" class="portal-shuffle-btn" id="portal-shuffle-chars">🎲 换一批</button>' +
+                    '<button type="button" class="portal-more-btn" data-nav-type="character" data-nav-key="all" data-nav-sub="all">全部角色 ›</button>' +
+                '</div>' +
+            '</div>';
+            if (randomChars.length > 0) {
+                html += '<div class="portal-char-columns">';
+                randomChars.slice(0, 3).forEach(function(name, idx) {
+                    var list = charBucketsAll[name] || [];
+                    var toneCls = charTones[idx % charTones.length];
+                    var glyph = name ? name.charAt(0) : '★';
+                    html += '<div class="portal-char-col">';
+                    html += '<button type="button" class="portal-char-col-head" data-nav-type="character" data-nav-key="' + escapeHtml(name) + '" data-nav-sub="all">' +
+                        '<span class="portal-char-col-main">' +
+                            '<span class="portal-char-avatar ' + toneCls + '">' + escapeHtml(glyph) + '</span>' +
+                            '<span class="portal-char-name">' + escapeHtml(name) + '</span>' +
+                        '</span>' +
+                        '<span class="portal-char-more">专栏 (' + list.length + ') ›</span>' +
+                    '</button>';
+                    html += '<div class="portal-char-col-list">' +
+                        list.slice(0, 3).map(function(c) { return buildCompactCardHtml(c, { showChars: false }); }).join('') +
+                    '</div>';
+                    html += '</div>';
+                });
+                html += '</div>';
+            } else {
+                html += '<div class="starts-empty-box">暂无人物专栏开局。</div>';
+            }
+            html += '</section>';
+        }
+    } else if (hubView.type === 'favorites') {
+        var activeFavKey = hubView.key || 'all';
+        var favStarts = applySearchFilter(startsPool.filter(function(c) { return !c.isPlaceholder && isFavorited(c.id, 'starts'); }), searchText);
+        var favSubs = applySearchFilter(subsPool.filter(function(c) { return !c.isPlaceholder && isFavorited(c.id, 'subs'); }), searchText);
+        var favChars = applySearchFilter(charsPool.filter(function(c) { return !c.isPlaceholder && isFavorited(c.id, 'chars'); }), searchText);
+        var favMods = applySearchFilter(modsPool.filter(function(c) { return !c.isPlaceholder && isFavorited(c.id, 'mods'); }), searchText);
+        var favTotal = favStarts.length + favSubs.length + favChars.length + favMods.length;
+
+        html += buildSubHeaderHtml('⭐ 我的收藏', '', '共 ' + favTotal + ' 项', false);
+        if (hasActiveSearch) {
+            html += '<div class="starts-filter-bar"><span>🔍 收藏内搜索「' + escapeHtml(searchText) + '」</span><button type="button" class="starts-filter-clear" id="starts-filter-clear">清除搜索</button></div>';
+        }
+        html += '<div class="starts-topic-bar"><div class="starts-topic-row">';
+        [
+            { k: 'all', label: '全部收藏', count: favTotal },
+            { k: 'starts', label: '📖 开局', count: favStarts.length },
+            { k: 'subs', label: '✨ 二创投稿', count: favSubs.length },
+            { k: 'chars', label: '📋 人物设定', count: favChars.length },
+            { k: 'mods', label: '🧩 Mod', count: favMods.length }
+        ].forEach(function(it) {
+            var act = activeFavKey === it.k ? ' active' : '';
+            html += '<button type="button" class="starts-topic-pill' + act + '" data-nav-type="favorites" data-nav-key="' + it.k + '" data-nav-sub="all">' +
+                it.label + ' <span class="starts-topic-count">' + it.count + '</span></button>';
+        });
+        html += '</div></div>';
+
+        var favGroups = [
+            { k: 'starts', title: '📖 已收藏开局', items: favStarts, unit: '篇' },
+            { k: 'subs', title: '✨ 已收藏二创投稿', items: favSubs, unit: '篇' },
+            { k: 'chars', title: '📋 已收藏人物设定', items: favChars, unit: '项' },
+            { k: 'mods', title: '🧩 已收藏 Mod', items: favMods, unit: '项' }
+        ];
+        if (activeFavKey === 'all') {
+            if (favTotal === 0) {
+                html += '<div class="starts-empty-box">' +
+                    (hasActiveSearch ? '收藏中未找到匹配项，换个关键词试试。' : '还没有收藏任何内容，点击任意开局、人物设定或 Mod 卡片中的「⭐ 收藏」按钮即可加入这里。') +
+                '</div>';
+            } else {
+                favGroups.forEach(function(g) {
+                    if (g.items.length > 0) {
+                        html += buildStartsSectionHtml(g.title, '共 ' + g.items.length + ' ' + g.unit, '<div class="starts-section-grid">' + g.items.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>');
+                    }
+                });
+            }
+        } else {
+            var targetGroup = favGroups.find(function(g) { return g.k === activeFavKey; }) || favGroups[0];
+            html += targetGroup.items.length > 0
+                ? '<div class="starts-section-grid">' + targetGroup.items.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>'
+                : '<div class="starts-empty-box">该分类下暂无收藏内容。</div>';
+        }
+    } else if (hubView.type === 'theme') {
+        var activeTheme = hubView.key || 'all';
+        var activeSub = hubView.sub || 'all';
+        var themePoolStarts = applySearchFilter(startsPool, searchText);
+        var themePoolSpecial = applySearchFilter(specialPool, searchText);
+
+        var newbieAll = themePoolStarts.filter(function(c) { return resolveStartThemes(c).indexOf('新人推荐') >= 0; });
+        var gardenAll = themePoolStarts.filter(isIntoGardenCard);
+
+        var titleMap = {
+            'all': { t: '📂 全部主题', d: '新人推荐 · 初入花园 · 特殊风格', n: themePoolStarts.length + subsPool.length },
+            '新人推荐': { t: '🌱 新人推荐', d: '精选最适合首次体验《花园巡防官》的入门开局', n: newbieAll.length },
+            '初入花园': { t: '🌸 初入花园', d: '无脑姦姦姦 · 花园日常 · 长线剧情三大主力风格', n: gardenAll.length },
+            '特殊风格': { t: '🎭 特殊风格', d: '特色 XP、异色玩法与社区二创投稿合集', n: themePoolSpecial.length }
+        };
+        var curMeta = titleMap[activeTheme] || titleMap['all'];
+        html += buildSubHeaderHtml(curMeta.t, curMeta.d, '共 ' + curMeta.n + ' 篇', false);
+
+        if (hasActiveSearch) {
+            html += '<div class="starts-filter-bar"><span>🔍 当前搜索「' + escapeHtml(searchText) + '」</span><button type="button" class="starts-filter-clear" id="starts-filter-clear">清除搜索</button></div>';
+        }
+
+        html += '<div class="starts-topic-bar">';
+        html += '<div class="starts-topic-row">';
+        [
+            { k: 'all', label: '全部主题' },
+            { k: '新人推荐', label: '🌱 新人推荐', count: newbieAll.length },
+            { k: '初入花园', label: '🌸 初入花园', count: gardenAll.length },
+            { k: '特殊风格', label: '🎭 特殊风格', count: themePoolSpecial.length }
+        ].forEach(function(it) {
+            var act = activeTheme === it.k ? ' active' : '';
+            html += '<button type="button" class="starts-topic-pill' + act + '" data-nav-type="theme" data-nav-key="' + it.k + '" data-nav-sub="all">' +
+                it.label + (typeof it.count === 'number' ? ' <span class="starts-topic-count">' + it.count + '</span>' : '') + '</button>';
+        });
+        html += '</div>';
+
+        if (activeTheme === '初入花园') {
+            html += '<div class="starts-topic-subrow">';
+            html += '<span class="starts-topic-sublabel">子风格：</span>';
+            html += '<button type="button" class="starts-topic-pill' + (activeSub === 'all' ? ' active' : '') + '" data-nav-type="theme" data-nav-key="初入花园" data-nav-sub="all">全部 <span class="starts-topic-count">' + gardenAll.length + '</span></button>';
+            GARDEN_SUB_THEMES.forEach(function(st) {
+                var cnt = gardenAll.filter(function(c) { return resolveStartThemes(c).indexOf(st.id) >= 0; }).length;
+                html += '<button type="button" class="starts-topic-pill' + (activeSub === st.id ? ' active' : '') + '" data-nav-type="theme" data-nav-key="初入花园" data-nav-sub="' + st.id + '">' + st.icon + ' ' + st.label + ' <span class="starts-topic-count">' + cnt + '</span></button>';
+            });
+            html += '</div>';
+        } else if (activeTheme === '特殊风格') {
+            var spTags = ['特色玩法与异色', '社区二创', '特殊世界观'];
+            html += '<div class="starts-topic-subrow">';
+            html += '<span class="starts-topic-sublabel">细分：</span>';
+            html += '<button type="button" class="starts-topic-pill' + (activeSub === 'all' ? ' active' : '') + '" data-nav-type="theme" data-nav-key="特殊风格" data-nav-sub="all">全部 <span class="starts-topic-count">' + themePoolSpecial.length + '</span></button>';
+            spTags.forEach(function(st) {
+                var cnt = themePoolSpecial.filter(function(c) { return getSpecialSubTag(c) === st; }).length;
+                html += '<button type="button" class="starts-topic-pill' + (activeSub === st ? ' active' : '') + '" data-nav-type="theme" data-nav-key="特殊风格" data-nav-sub="' + st + '">' + st + ' <span class="starts-topic-count">' + cnt + '</span></button>';
+            });
+            html += '</div>';
+        }
+        html += '</div>';
+
+        if (activeTheme === 'all') {
+            html += buildStartsSectionHtml('🌱 新人推荐', '共 ' + newbieAll.length + ' 篇', newbieAll.length ? '<div class="starts-section-grid">' + newbieAll.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>' : '<div class="starts-empty-box">暂无开局。</div>');
+            html += buildStartsSectionHtml('🌸 初入花园', '共 ' + gardenAll.length + ' 篇', gardenAll.length ? '<div class="starts-section-grid">' + gardenAll.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>' : '<div class="starts-empty-box">暂无开局。</div>');
+            html += buildStartsSectionHtml('🎭 特殊风格', '共 ' + themePoolSpecial.length + ' 篇', themePoolSpecial.length ? '<div class="starts-section-grid">' + themePoolSpecial.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>' : '<div class="starts-empty-box">暂无开局。</div>');
+        } else if (activeTheme === '新人推荐') {
+            html += newbieAll.length
+                ? '<div class="starts-section-grid">' + newbieAll.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>'
+                : '<div class="starts-empty-box">暂无符合条件的新人推荐开局。</div>';
+        } else if (activeTheme === '初入花园') {
+            if (activeSub === 'all') {
+                GARDEN_SUB_THEMES.forEach(function(st) {
+                    var items = gardenAll.filter(function(c) { return resolveStartThemes(c).indexOf(st.id) >= 0; });
+                    var body = items.length ? '<div class="starts-section-grid">' + items.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>' : '<div class="starts-empty-box">暂无该子风格开局。</div>';
+                    html += buildStartsSectionHtml(st.icon + ' ' + st.label, st.sub + ' · ' + items.length + ' 篇', body);
+                });
+            } else {
+                var subItems = gardenAll.filter(function(c) { return resolveStartThemes(c).indexOf(activeSub) >= 0; });
+                html += subItems.length
+                    ? '<div class="starts-section-grid">' + subItems.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>'
+                    : '<div class="starts-empty-box">暂无该子风格开局。</div>';
+            }
+        } else if (activeTheme === '特殊风格') {
+            var spShow = activeSub === 'all' ? themePoolSpecial : themePoolSpecial.filter(function(c) { return getSpecialSubTag(c) === activeSub; });
+            html += spShow.length
+                ? '<div class="starts-section-grid">' + spShow.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>'
+                : '<div class="starts-empty-box">暂无符合条件的特殊风格开局。</div>';
+        }
+    } else if (hubView.type === 'character') {
+        var charStarts = applySearchFilter(startsPool, searchText);
+        var charBuckets = {};
+        charStarts.forEach(function(c) {
+            resolveStartCharacters(c).forEach(function(ch) {
+                if (!charBuckets[ch]) charBuckets[ch] = [];
+                charBuckets[ch].push(c);
+            });
+        });
+        var orderedNames = [];
+        CHARACTER_ROSTER_INFO.forEach(function(info) {
+            if (charBuckets[info.name] && charBuckets[info.name].length > 0) orderedNames.push(info.name);
+        });
+        Object.keys(charBuckets).forEach(function(n) {
+            if (orderedNames.indexOf(n) < 0) orderedNames.push(n);
+        });
+        var activeChar = hubView.key || 'all';
+        if (activeChar !== 'all' && orderedNames.indexOf(activeChar) < 0) activeChar = 'all';
+
+        var activeCharInfo = CHARACTER_ROSTER_INFO.find(function(x) { return x.name === activeChar; });
+        var hdrTitle = activeChar === 'all' ? '⭐ 全部角色专栏' : ('⭐ ' + activeChar + ' 专栏');
+        var hdrDesc = activeChar === 'all' ? '按出场核心角色聚合，支持多角色交叉归属' : (activeCharInfo ? activeCharInfo.role : '');
+        var hdrCount = activeChar === 'all' ? ('覆盖 ' + orderedNames.length + ' 位角色') : ('共 ' + (charBuckets[activeChar] || []).length + ' 篇');
+        html += buildSubHeaderHtml(hdrTitle, hdrDesc, hdrCount, false);
+
+        if (hasActiveSearch) {
+            html += '<div class="starts-filter-bar"><span>🔍 当前搜索「' + escapeHtml(searchText) + '」</span><button type="button" class="starts-filter-clear" id="starts-filter-clear">清除搜索</button></div>';
+        }
+
+        html += '<div class="starts-topic-bar"><div class="starts-topic-row">';
+        html += '<button type="button" class="starts-topic-pill' + (activeChar === 'all' ? ' active' : '') + '" data-nav-type="character" data-nav-key="all" data-nav-sub="all">全部角色 <span class="starts-topic-count">' + orderedNames.length + '位</span></button>';
+        orderedNames.forEach(function(name) {
+            var act = activeChar === name ? ' active' : '';
+            html += '<button type="button" class="starts-topic-pill' + act + '" data-nav-type="character" data-nav-key="' + escapeHtml(name) + '" data-nav-sub="all">⭐ ' + escapeHtml(name) + ' <span class="starts-topic-count">' + charBuckets[name].length + '</span></button>';
+        });
+        html += '</div></div>';
+
+        if (orderedNames.length === 0) {
+            html += '<div class="starts-empty-box">暂无符合条件的角色专栏开局。</div>';
+        } else if (activeChar === 'all') {
+            orderedNames.forEach(function(name) {
+                var info = CHARACTER_ROSTER_INFO.find(function(x) { return x.name === name; });
+                var roleHint = info ? '<span class="starts-char-role-hint">· ' + escapeHtml(info.role) + '</span>' : '';
+                html += '<div class="starts-char-group">';
+                html += '<div class="starts-char-label">⭐ ' + escapeHtml(name) + ' · ' + charBuckets[name].length + ' 篇 ' + roleHint + '</div>';
+                html += '<div class="starts-section-grid">' + charBuckets[name].map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>';
+                html += '</div>';
             });
         } else {
-            charBody = '<div class="starts-empty-box">暂无角色专栏开局。</div>';
+            var selList = charBuckets[activeChar] || [];
+            html += '<div class="starts-section-grid">' + selList.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>';
         }
-        html += buildStartsSectionHtml('⭐ 角色专栏', '按登场核心角色归组', charBody);
-    }
+    } else if (hubView.type === 'region') {
+        var regPool = applySearchFilter(startsPool, searchText);
+        var activeReg = hubView.key || 'all';
+        var jpList = regPool.filter(function(c) { return resolveStartRegion(c) === '日本'; });
+        var usList = regPool.filter(function(c) { return resolveStartRegion(c) === '美国'; });
 
-    if (show('faction')) {
-        var factionBody = factionList.length > 0
-            ? '<div class="starts-section-grid">' + factionList.map(function(c) { return buildCompactCardHtml(c, ''); }).join('') + '</div>'
-            : '<div class="starts-empty-box">暂无阵营与日常开局。</div>';
-        html += buildStartsSectionHtml('🎭 阵营与日常', '花园 · 雏菊总部 · 枯萎教会 · 堕天使', factionBody);
-    }
+        var regTitle = activeReg === '日本' ? '🇯🇵 日本地区' : activeReg === '美国' ? '🇺🇸 美国地区' : '🗺️ 全部地区';
+        var regDesc = activeReg === '日本' ? '东京 · 雏菊总部 · 神奈川 · 日本影都' : activeReg === '美国' ? '纽约玫瑰分部 · 曼哈顿 · 哈德逊河谷（持续扩充中）' : '按故事发生国家与地区筛选（目前开放日本、美国）';
+        var regCount = activeReg === '日本' ? jpList.length : activeReg === '美国' ? usList.length : (jpList.length + usList.length);
+        html += buildSubHeaderHtml(regTitle, regDesc, '共 ' + regCount + ' 篇', false);
 
-    if (startActiveChannel === 'all' && dataArray.length > 0) {
-        var allBody = '<div class="starts-section-grid">' + dataArray.map(function(c) { return buildCompactCardHtml(c, ''); }).join('') + '</div>';
-        html += buildStartsSectionHtml('📚 全部开局', '共 ' + dataArray.length + ' 篇', allBody);
-    }
+        if (hasActiveSearch) {
+            html += '<div class="starts-filter-bar"><span>🔍 当前搜索「' + escapeHtml(searchText) + '」</span><button type="button" class="starts-filter-clear" id="starts-filter-clear">清除搜索</button></div>';
+        }
 
-    if (!dataArray.length && !collections.length) {
-        html = '<div class="empty-hint">敬请期待</div>';
+        html += '<div class="starts-topic-bar"><div class="starts-topic-row">';
+        html += '<button type="button" class="starts-topic-pill' + (activeReg === 'all' ? ' active' : '') + '" data-nav-type="region" data-nav-key="all" data-nav-sub="all">全部地区 <span class="starts-topic-count">' + (jpList.length + usList.length) + '</span></button>';
+        html += '<button type="button" class="starts-topic-pill' + (activeReg === '日本' ? ' active' : '') + '" data-nav-type="region" data-nav-key="日本" data-nav-sub="all">🇯🇵 日本 <span class="starts-topic-count">' + jpList.length + '</span></button>';
+        html += '<button type="button" class="starts-topic-pill' + (activeReg === '美国' ? ' active' : '') + '" data-nav-type="region" data-nav-key="美国" data-nav-sub="all">🇺🇸 美国 <span class="starts-topic-count">' + usList.length + '</span></button>';
+        html += '</div></div>';
+
+        if (activeReg === 'all') {
+            html += buildStartsSectionHtml('🇯🇵 日本', '东京 · 雏菊总部 · 神奈川 · 日本影都 · ' + jpList.length + ' 篇', jpList.length ? '<div class="starts-section-grid">' + jpList.map(function(c) { return buildCompactCardHtml(c, { showRegion: true }); }).join('') + '</div>' : '<div class="starts-empty-box">暂无日本地区开局。</div>');
+            html += buildStartsSectionHtml('🇺🇸 美国', '纽约玫瑰分部 · 哈德逊河谷 · ' + usList.length + ' 篇', usList.length ? '<div class="starts-section-grid">' + usList.map(function(c) { return buildCompactCardHtml(c, { showRegion: true }); }).join('') + '</div>' : '<div class="starts-empty-box">暂无美国地区开局。</div>');
+        } else {
+            var regItems = activeReg === '美国' ? usList : jpList;
+            html += regItems.length
+                ? '<div class="starts-section-grid">' + regItems.map(function(c) { return buildCompactCardHtml(c, { showRegion: true }); }).join('') + '</div>'
+                : '<div class="starts-empty-box">该地区开局筹备中。</div>';
+        }
+    } else if (hubView.type === 'mod') {
+        var modFiltered = applySearchFilter(modsPool, searchText);
+        var activeModSub = hubView.key || 'all';
+        var modTopics = [
+            { id: '用户身份设定', label: '👤 用户身份设定' },
+            { id: '规则与场景', label: '⚙️ 规则与场景' }
+        ];
+        html += buildSubHeaderHtml('🧩 Mod 区', '点击卡片可创建独立世界书或挂载全局，右上角可开启「📝 细致编辑」', '共 ' + modFiltered.length + ' 项', true);
+        if (hasActiveSearch) {
+            html += '<div class="starts-filter-bar"><span>🔍 当前搜索「' + escapeHtml(searchText) + '」</span><button type="button" class="starts-filter-clear" id="starts-filter-clear">清除搜索</button></div>';
+        }
+        html += '<div class="starts-topic-bar is-zone"><div class="starts-topic-row">';
+        html += '<button type="button" class="starts-topic-pill' + (activeModSub === 'all' ? ' active' : '') + '" data-nav-type="mod" data-nav-key="all" data-nav-sub="all">全部 Mod <span class="starts-topic-count">' + modFiltered.length + '</span></button>';
+        modTopics.forEach(function(tp) {
+            var cnt = modFiltered.filter(function(c) { return getModSubTopic(c) === tp.id; }).length;
+            html += '<button type="button" class="starts-topic-pill' + (activeModSub === tp.id ? ' active' : '') + '" data-nav-type="mod" data-nav-key="' + tp.id + '" data-nav-sub="all">' + tp.label + ' <span class="starts-topic-count">' + cnt + '</span></button>';
+        });
+        html += '</div></div>';
+
+        modTopics.forEach(function(tp) {
+            if (activeModSub !== 'all' && activeModSub !== tp.id) return;
+            var items = modFiltered.filter(function(c) { return getModSubTopic(c) === tp.id; });
+            var body = items.length ? '<div class="starts-section-grid">' + items.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>' : '<div class="starts-empty-box">该分类下暂无 Mod。</div>';
+            html += buildStartsSectionHtml(tp.label, '共 ' + items.length + ' 项', body);
+        });
+    } else if (hubView.type === 'char_profile') {
+        var cpFiltered = applySearchFilter(charsPool, searchText);
+        html += buildSubHeaderHtml('📋 人物设定区', '可扩展挂载的角色世界书档案，右上角支持「📝 细致编辑」', '共 ' + cpFiltered.length + ' 项', true);
+        if (hasActiveSearch) {
+            html += '<div class="starts-filter-bar"><span>🔍 当前搜索「' + escapeHtml(searchText) + '」</span><button type="button" class="starts-filter-clear" id="starts-filter-clear">清除搜索</button></div>';
+        }
+        html += cpFiltered.length
+            ? '<div class="starts-section-grid">' + cpFiltered.map(function(c) { return buildCompactCardHtml(c); }).join('') + '</div>'
+            : '<div class="starts-empty-box">暂无符合条件的人物设定。</div>';
     }
 
     container.innerHTML = html;
 
-    // 绑定横幅自动轮播与交互
+    // 绑定轮播横幅交互
     var heroEl = container.querySelector('#starts-hero');
     var trackEl = container.querySelector('#starts-hero-track');
-    if (heroEl && trackEl && featured.length > 1) {
+    var heroFeatured = pickFeaturedStarts(startCardsData);
+    if (heroEl && trackEl && heroFeatured.length > 1) {
         var dots = Array.prototype.slice.call(heroEl.querySelectorAll('.starts-hero-dot'));
         function goTo(index) {
-            startHeroIndex = (index + featured.length) % featured.length;
+            startHeroIndex = (index + heroFeatured.length) % heroFeatured.length;
             trackEl.style.transform = 'translateX(-' + (startHeroIndex * 100) + '%)';
             dots.forEach(function(dot, i) {
                 dot.classList.toggle('active', i === startHeroIndex);
@@ -518,152 +1441,144 @@ function renderStartsShowcase(container, dataArray, collectionData) {
         startAuto();
     }
 
-    // 绑定栏目切换
-    container.querySelectorAll('.starts-channel-pill').forEach(function(pill) {
-        pill.addEventListener('click', function() {
-            startActiveChannel = pill.getAttribute('data-channel') || 'all';
-            renderStartsShowcase(container, dataArray, collectionData);
+    // 绑定所有导航按钮（分类索引、首页查看全部、二级胶囊）
+    container.querySelectorAll('[data-nav-type]').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+            var nType = btn.getAttribute('data-nav-type') || 'home';
+            var nKey = btn.getAttribute('data-nav-key') || 'all';
+            var nSub = btn.getAttribute('data-nav-sub') || 'all';
+            navigateHub(nType, nKey, nSub);
         });
     });
+
+    // 绑定返回首页
+    var backBtn = container.querySelector('#portal-back-home');
+    if (backBtn) {
+        backBtn.addEventListener('click', function() {
+            navigateHub('home', 'all', 'all');
+        });
+    }
+
+    // 绑定人物区随机换一批（原地刷新不跳顶）
+    var shuffleBtn = container.querySelector('#portal-shuffle-chars');
+    if (shuffleBtn) {
+        shuffleBtn.addEventListener('click', function() {
+            var tab3 = document.getElementById('tab3');
+            var prevTop = tab3 ? tab3.scrollTop : 0;
+            captureHomeCarouselScrolls();
+            pickRandomHomeCharacters(charBucketsAll, true);
+            renderUnifiedOpeningHub(container);
+            restoreHomeCarouselScrolls(container);
+            if (tab3) tab3.scrollTop = prevTop;
+        });
+    }
+
+    // 绑定清除搜索
+    var clearBtn = container.querySelector('#starts-filter-clear');
+    if (clearBtn) {
+        clearBtn.addEventListener('click', function() {
+            clearHubSearch();
+        });
+    }
+
+    // 绑定主题区横向轮播按钮与拖动滚动
+    bindPortalCarousels(container);
 
     // 绑定横幅与卡片点击
     container.querySelectorAll('.starts-hero-slide, .sc-card').forEach(function(el) {
         el.addEventListener('click', function() {
+            var parentTrack = this.closest('.portal-carousel-track');
+            if (parentTrack && Number(parentTrack.dataset.suppressClickUntil || 0) > Date.now()) return;
             var cardId = parseInt(this.getAttribute('data-id'), 10);
-            var foundCard = dataArray.find(function(c) { return c.id === cardId; });
-            if (foundCard) openModal(foundCard);
-        });
-    });
-
-    // 绑定合集折叠与合集内卡片
-    container.querySelectorAll('.collection-card').forEach(function(cardEl) {
-        cardEl.addEventListener('click', function(e) {
-            if (e.target.closest('.collection-item')) return;
-            toggleCollection(cardEl);
-        });
-    });
-    container.querySelectorAll('.collection-item').forEach(function(cardEl) {
-        cardEl.addEventListener('click', function(e) {
-            e.stopPropagation();
-            var cardId = parseInt(this.getAttribute('data-id'), 10);
+            var kind = this.getAttribute('data-kind') || 'start';
             var foundCard = null;
-            collections.forEach(function(col) {
-                var items = resolveCollectionItems(col);
-                var item = items.find(function(c) { return c.id === cardId; });
-                if (item) foundCard = item;
-            });
-            if (!foundCard) foundCard = dataArray.find(function(c) { return c.id === cardId; });
-            if (foundCard) openModal(foundCard);
+            if (kind === 'submission') {
+                foundCard = subsPool.find(function(c) { return c.id === cardId; });
+                if (foundCard) openModal(foundCard);
+            } else if (kind === 'mod') {
+                foundCard = modsPool.find(function(c) { return c.id === cardId; });
+                if (foundCard) openModModal(foundCard);
+            } else if (kind === 'character') {
+                foundCard = charsPool.find(function(c) { return c.id === cardId; });
+                if (foundCard) openCharacterModal(foundCard);
+            } else {
+                foundCard = startsPool.find(function(c) { return c.id === cardId; });
+                if (foundCard) openModal(foundCard);
+            }
         });
     });
 }
 
-function renderStartCards(containerId, dataArray, collectionData) {
-    var container = document.getElementById(containerId);
+function bindPortalCarousels(container) {
+    container.querySelectorAll('.portal-subblock[data-carousel]').forEach(function(block) {
+        var track = block.querySelector('.portal-carousel-track');
+        var prevBtn = block.querySelector('[data-scroll-dir="-1"]');
+        var nextBtn = block.querySelector('[data-scroll-dir="1"]');
+        if (!track) return;
+
+        var rafId = 0;
+        function syncButtons() {
+            rafId = 0;
+            if (prevBtn) prevBtn.disabled = track.scrollLeft <= 2;
+            if (nextBtn) nextBtn.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2;
+        }
+        function scheduleSync() {
+            if (!rafId) rafId = requestAnimationFrame(syncButtons);
+        }
+
+        function scrollByPage(dir) {
+            var firstCard = track.querySelector('.sc-card');
+            var gap = 11;
+            var cardStep = firstCard ? (firstCard.offsetWidth + gap) : track.clientWidth;
+            var perView = Math.max(1, Math.floor((track.clientWidth + gap + 4) / cardStep));
+            track.scrollBy({ left: dir * perView * cardStep, behavior: 'smooth' });
+        }
+
+        if (prevBtn) prevBtn.addEventListener('click', function() { scrollByPage(-1); });
+        if (nextBtn) nextBtn.addEventListener('click', function() { scrollByPage(1); });
+        track.addEventListener('scroll', scheduleSync, { passive: true });
+        track.addEventListener('dragstart', function(e) { e.preventDefault(); });
+
+        track.addEventListener('mousedown', function(e) {
+            if (e.button !== 0) return;
+            var startX = e.clientX;
+            var startScrollLeft = track.scrollLeft;
+            var hasDragged = false;
+
+            function onMouseMove(ev) {
+                var dx = ev.clientX - startX;
+                if (!hasDragged && Math.abs(dx) > 6) {
+                    hasDragged = true;
+                    track.classList.add('is-dragging');
+                }
+                if (hasDragged) {
+                    track.scrollLeft = startScrollLeft - dx;
+                }
+            }
+
+            function onMouseUp() {
+                window.removeEventListener('mousemove', onMouseMove);
+                window.removeEventListener('mouseup', onMouseUp);
+                if (hasDragged) {
+                    track.classList.remove('is-dragging');
+                    track.dataset.suppressClickUntil = String(Date.now() + 200);
+                    scheduleSync();
+                }
+            }
+
+            window.addEventListener('mousemove', onMouseMove);
+            window.addEventListener('mouseup', onMouseUp);
+        });
+
+        syncButtons();
+        requestAnimationFrame(syncButtons);
+    });
+}
+
+function renderStartCards(containerId) {
+    var container = document.getElementById(containerId || 'start-cards-grid');
     if (!container) return;
-
-    if (containerId === 'start-cards-grid') {
-        renderStartsShowcase(container, dataArray, collectionData);
-        return;
-    }
-
-    var tabId = '';
-    if (containerId === 'start-cards-grid') tabId = 'tab3';
-    else if (containerId === 'submission-cards-grid') tabId = 'tab4';
-    else if (containerId === 'mod-cards-grid') tabId = 'tab7';
-    else if (containerId === 'character-cards-grid') tabId = 'tab6';
-
-    var html = '';
-
-    if (collectionData && collectionData.length > 0) {
-        collectionData.forEach(function(collection, idx) {
-            html += renderCollectionCard(collection, idx, tabId);
-        });
-    }
-
-    dataArray.forEach(function(card) {
-        var bgClass = card.color ? 'card-bg-' + card.color : 'card-bg-soft-green';
-        var imgClass = card.image ? ' has-image' : '';
-        html += '<div class="start-card ' + bgClass + imgClass + '" data-id="' + card.id + '">';
-
-        html += '<div class="card-filename">' + escapeHtml(card._filename) + '</div>';
-
-        if (card.image) {
-            html += '<div class="card-image"><img src="' + escapeHtml(card.image) + '" alt="" loading="lazy"></div>';
-        }
-
-        if (card.tags && card.tags.length > 0) {
-            html += '<div class="card-tags">';
-            card.tags.forEach(function(tag) {
-                html += '<span class="card-tag">#' + escapeHtml(tag) + '</span>';
-            });
-            html += '</div>';
-        } else {
-            html += '<div class="card-tags"></div>';
-        }
-
-        html += '</div>';
-    });
-    if (!html) html = '<div class="empty-hint">敬请期待</div>';
-    container.innerHTML = html;
-
-    container.querySelectorAll('.collection-card').forEach(function(cardEl) {
-        cardEl.addEventListener('click', function(e) {
-            if (e.target.closest('.collection-item')) return;
-            toggleCollection(cardEl);
-        });
-    });
-
-    container.querySelectorAll('.start-card:not(.collection-card)').forEach(function(cardEl) {
-        cardEl.addEventListener('click', function(e) {
-            if (e.target.closest('.collection-card')) return;
-            var cardId = parseInt(this.getAttribute('data-id'));
-            var foundCard = dataArray.find(function(c) { return c.id === cardId; });
-            if (!foundCard && collectionData) {
-                collectionData.forEach(function(col) {
-                    var items = resolveCollectionItems(col);
-                    var item = items.find(function(c) { return c.id === cardId; });
-                    if (item) foundCard = item;
-                });
-            }
-            if (foundCard) {
-                if (containerId === 'character-cards-grid') {
-                    openCharacterModal(foundCard);
-                } else if (containerId === 'mod-cards-grid') {
-                    openModModal(foundCard);
-                } else {
-                    openModal(foundCard);
-                }
-            }
-        });
-    });
-
-    container.querySelectorAll('.collection-item').forEach(function(cardEl) {
-        cardEl.addEventListener('click', function(e) {
-            e.stopPropagation();
-            var cardId = parseInt(this.getAttribute('data-id'));
-            var foundCard = null;
-            if (collectionData) {
-                collectionData.forEach(function(col) {
-                    var items = resolveCollectionItems(col);
-                    var item = items.find(function(c) { return c.id === cardId; });
-                    if (item) foundCard = item;
-                });
-            }
-            if (!foundCard) {
-                foundCard = dataArray.find(function(c) { return c.id === cardId; });
-            }
-            if (foundCard) {
-                if (containerId === 'character-cards-grid') {
-                    openCharacterModal(foundCard);
-                } else if (containerId === 'mod-cards-grid') {
-                    openModModal(foundCard);
-                } else {
-                    openModal(foundCard);
-                }
-            }
-        });
-    });
+    renderUnifiedOpeningHub(container);
 }
 
 function openModal(cardData) {
@@ -701,12 +1616,30 @@ function openModal(cardData) {
     var previewEl = document.getElementById('modal-preview');
     previewEl.textContent = cardData.content || '暂无内容';
 
-    renderAssociatedContent(cardData);
+    var isPlaceholder = Boolean(cardData.isPlaceholder);
+    var favBtn = document.getElementById('modal-fav-btn');
+    if (favBtn) favBtn.style.display = isPlaceholder ? 'none' : '';
+    var modalActions = document.querySelectorAll('#start-modal .modal-actions .btn');
+    modalActions.forEach(function(btn) {
+        var oc = btn.getAttribute('onclick') || '';
+        if (oc.indexOf('loadStart') >= 0 || oc.indexOf('openViewStartModal') >= 0) {
+            btn.style.display = isPlaceholder ? 'none' : '';
+        }
+    });
+
+    if (isPlaceholder) {
+        document.getElementById('modal-associated-title').style.display = 'none';
+        document.getElementById('modal-associated-table').style.display = 'none';
+        document.getElementById('modal-associated-batch').style.display = 'none';
+        associatedItems = [];
+    } else {
+        renderAssociatedContent(cardData);
+    }
 
     var charLink = document.getElementById('modal-character-link');
     var charName = document.getElementById('modal-character-name');
     var wbRow = document.getElementById('modal-worldbook-row');
-    if (cardData.character && characterMap[cardData.character]) {
+    if (!isPlaceholder && cardData.character && characterMap[cardData.character]) {
         charLink.style.display = '';
         charName.textContent = cardData.character;
         var ch = characterMap[cardData.character];
@@ -722,7 +1655,7 @@ function openModal(cardData) {
     }
 
     showModalOverlay('start-modal');
-    updateFavButton();
+    if (!isPlaceholder) updateFavButton();
 }
 
 function resetModalOverlayPosition(overlay) {
@@ -787,6 +1720,12 @@ function positionModalInHostViewport(overlay) {
 function showModalOverlay(modalId) {
     var overlay = document.getElementById(modalId);
     if (!overlay) return;
+    if (overlay.classList.contains('opening-detail-pane')) {
+        overlay.classList.add('show');
+        var body = overlay.querySelector('.detail-pane-body');
+        if (body) body.scrollTop = 0;
+        return;
+    }
     positionModalInHostViewport(overlay);
     overlay.classList.add('show');
     overlay.scrollTop = 0;
@@ -796,7 +1735,9 @@ function closeModal(modalId) {
     var overlay = document.getElementById(modalId);
     if (!overlay) return;
     overlay.classList.remove('show');
-    resetModalOverlayPosition(overlay);
+    if (!overlay.classList.contains('opening-detail-pane')) {
+        resetModalOverlayPosition(overlay);
+    }
 }
 
 function openCharacterModal(cardData) {
@@ -825,17 +1766,31 @@ function openCharacterModal(cardData) {
 
     document.getElementById('character-modal-preview').textContent = cardData.content || '暂无简介';
 
-    renderSingleWorldbookStatus(cardData, 'character-associated-table', 'character');
+    var isPlaceholder = Boolean(cardData.isPlaceholder);
+    var favBtn = document.getElementById('character-modal-fav-btn');
+    if (favBtn) favBtn.style.display = isPlaceholder ? 'none' : '';
+    var assocTable = document.getElementById('character-associated-table');
+    if (assocTable) assocTable.style.display = isPlaceholder ? 'none' : '';
+    document.querySelectorAll('#character-modal .modal-actions .btn').forEach(function(btn) {
+        var oc = btn.getAttribute('onclick') || '';
+        if (oc.indexOf('mountCharacterGlobal') >= 0) {
+            btn.style.display = isPlaceholder ? 'none' : '';
+        }
+    });
+
+    if (!isPlaceholder) {
+        renderSingleWorldbookStatus(cardData, 'character-associated-table', 'character');
+    }
 
     var wbRow = document.getElementById('character-wb-name-row');
-    wbRow.style.display = showWbName ? '' : 'none';
-    if (showWbName) {
+    wbRow.style.display = (!isPlaceholder && showWbName) ? '' : 'none';
+    if (!isPlaceholder && showWbName) {
         var wbInput = document.getElementById('character-wb-name');
         wbInput.value = cardData.worldbook || '';
     }
 
     var detailSection = document.getElementById('character-detail-edit');
-    if (detailEditMode) {
+    if (!isPlaceholder && detailEditMode) {
         detailSection.style.display = '';
         var posType = (cardData.position && cardData.position.type) || 'at_depth';
         document.getElementById('detail-position-type').value = posType;
@@ -848,7 +1803,7 @@ function openCharacterModal(cardData) {
     }
 
     showModalOverlay('character-modal');
-    updateCharacterFavButton();
+    if (!isPlaceholder) updateCharacterFavButton();
 }
 
 async function renderSingleWorldbookStatus(cardData, tableId, type) {
@@ -934,16 +1889,30 @@ function openModModal(cardData) {
 
     document.getElementById('mod-modal-preview').textContent = cardData.content || '暂无描述';
 
-    renderSingleWorldbookStatus(cardData, 'mod-associated-table', 'mod');
+    var isPlaceholder = Boolean(cardData.isPlaceholder);
+    var favBtn = document.getElementById('mod-modal-fav-btn');
+    if (favBtn) favBtn.style.display = isPlaceholder ? 'none' : '';
+    var assocTable = document.getElementById('mod-associated-table');
+    if (assocTable) assocTable.style.display = isPlaceholder ? 'none' : '';
+    document.querySelectorAll('#mod-modal .modal-actions .btn').forEach(function(btn) {
+        var oc = btn.getAttribute('onclick') || '';
+        if (oc.indexOf('mountModGlobal') >= 0) {
+            btn.style.display = isPlaceholder ? 'none' : '';
+        }
+    });
+
+    if (!isPlaceholder) {
+        renderSingleWorldbookStatus(cardData, 'mod-associated-table', 'mod');
+    }
 
     var wbRow = document.getElementById('mod-wb-name-row');
-    wbRow.style.display = showWbName ? '' : 'none';
-    if (showWbName) {
+    wbRow.style.display = (!isPlaceholder && showWbName) ? '' : 'none';
+    if (!isPlaceholder && showWbName) {
         document.getElementById('mod-wb-name').value = cardData.worldbook || '';
     }
 
     var detailSection = document.getElementById('mod-detail-edit');
-    if (detailEditMode) {
+    if (!isPlaceholder && detailEditMode) {
         detailSection.style.display = '';
         var posType = (cardData.position && cardData.position.type) || 'at_depth';
         document.getElementById('mod-detail-position-type').value = posType;
@@ -956,11 +1925,11 @@ function openModModal(cardData) {
     }
 
     showModalOverlay('mod-modal');
-    updateModFavButton();
+    if (!isPlaceholder) updateModFavButton();
 }
 
 function toggleFavoriteMod() {
-    if (!currentCardData) return;
+    if (!currentCardData || currentCardData.isPlaceholder) return;
     var favs = getFavorites('mods');
     var idx = favs.indexOf(currentCardData.id);
     if (idx >= 0) {
@@ -970,7 +1939,7 @@ function toggleFavoriteMod() {
     }
     saveFavorites('mods', favs);
     updateModFavButton();
-    updateFavToggleCount('mods');
+    syncActiveFavButton();
     refreshCurrentCards();
 }
 
@@ -1387,6 +2356,35 @@ function replaceUserPlaceholderDeep(val, userName) {
     return val;
 }
 
+function broadcastOpeningStatUpdated(statData) {
+    var payload = statData ? { stat_data: statData } : undefined;
+    var frames = [window];
+    try { if (window.parent && window.parent !== window) frames.push(window.parent); } catch (e) {}
+    frames.forEach(function(f) {
+        try {
+            var emitFn = typeof f.eventEmit === 'function'
+                ? f.eventEmit.bind(f)
+                : (f.TavernHelper && typeof f.TavernHelper.eventEmit === 'function' ? f.TavernHelper.eventEmit.bind(f.TavernHelper) : null);
+            if (emitFn) {
+                emitFn('garden:stat_data_updated', payload);
+                if (f.Mvu && f.Mvu.events && f.Mvu.events.VARIABLE_UPDATE_ENDED) {
+                    emitFn(f.Mvu.events.VARIABLE_UPDATE_ENDED, payload);
+                }
+            }
+        } catch (e) {}
+        try {
+            var iframes = f.document ? f.document.querySelectorAll('iframe') : [];
+            for (var i = 0; i < iframes.length; i++) {
+                try {
+                    if (iframes[i].contentWindow) {
+                        iframes[i].contentWindow.postMessage({ type: 'garden:stat_data_updated', payload: payload }, '*');
+                    }
+                } catch (e2) {}
+            }
+        } catch (e) {}
+    });
+}
+
 async function applyOpeningInitVars(card) {
     if (!card || !card.init_vars || typeof card.init_vars !== 'object') return false;
     var api = resolveOpeningVariableHelpers();
@@ -1397,6 +2395,7 @@ async function applyOpeningInitVars(card) {
             var merged = deepMergeOpeningVars(existing.stat_data || {}, initVars);
             await api.Mvu.replaceMvuData(Object.assign({}, existing, { stat_data: merged }), { type: 'message', message_id: 'latest' });
             console.log('[花园] 已通过 Mvu.replaceMvuData 写入开局 init_vars 到最新楼层');
+            broadcastOpeningStatUpdated(merged);
             return true;
         }
         if (api.insertOrAssignVariables) {
@@ -1404,6 +2403,7 @@ async function applyOpeningInitVars(card) {
             var merged2 = deepMergeOpeningVars(curVars.stat_data || {}, initVars);
             await api.insertOrAssignVariables({ stat_data: merged2 }, { type: 'message', message_id: 'latest' });
             console.log('[花园] 已通过 insertOrAssignVariables 写入开局 init_vars 到最新楼层');
+            broadcastOpeningStatUpdated(merged2);
             return true;
         }
     } catch (e) {
@@ -1429,8 +2429,11 @@ async function syncOpeningTaskEjs(card) {
             if (!target) return entries;
             var cur = String(target.content || '');
             var re = new RegExp('<%_\\s*\\/\\*\\s*@opening:' + openingTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ':start\\s*\\*\\/\\s*_%>([\\s\\S]*?)<%_\\s*\\/\\*\\s*@opening:' + openingTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ':end\\s*\\*\\/\\s*_%>');
+            var anchorRe = /<%_\s*\/\*\s*@opening-packs:end\s*\*\/\s*_%>/;
             if (re.test(cur)) {
                 target.content = cur.replace(re, block);
+            } else if (anchorRe.test(cur)) {
+                target.content = cur.replace(anchorRe, block + '\n' + cur.match(anchorRe)[0]);
             } else {
                 target.content = (cur.trim() ? cur.trim() + '\n' : '') + block + '\n';
             }
@@ -1924,6 +2927,7 @@ async function mountAssociatedWorldbooks() {
 function setColumns(n) {
     document.querySelectorAll('.card-grid').forEach(function(grid) {
         grid.style.columnCount = n;
+        grid.style.setProperty('--starts-grid-cols', Math.max(1, Math.min(4, n)));
     });
     localStorage.setItem('garden-columns', n);
     document.querySelectorAll('.col-btn').forEach(function(btn) {
@@ -2217,195 +3221,75 @@ var FONT_MAP = {
     mashan: "'Ma Shan Zheng', cursive"
 };
 
-var filterTags = {};
-var filterSearches = {};
-var filterOpen = false;
+var hubSearchQuery = '';
 
-function getFilterKey() {
-    var activeTab = document.querySelector('.tab-content.active');
-    if (activeTab && (activeTab.id === 'tab3' || activeTab.id === 'tab4' || activeTab.id === 'tab6' || activeTab.id === 'tab7')) return activeTab.id;
-    return 'tab3';
-}
+function bindPortalToolbar() {
+    var input = document.getElementById('portal-search-input');
+    var clearBtn = document.getElementById('portal-search-clear');
+    var searchBtn = document.getElementById('portal-search-btn');
+    if (!input || input.dataset.bound === '1') return;
+    input.dataset.bound = '1';
 
-function toggleFilter() {
-    filterOpen = !filterOpen;
-    var panel = document.getElementById('filter-panel');
-    var trigger = document.getElementById('filter-trigger');
-    if (filterOpen) {
-        panel.classList.add('show');
-        trigger.classList.add('active');
-        var key = getFilterKey();
-        document.getElementById('filter-search').value = filterSearches[key] || '';
-        buildTagCloud();
-        applyFilter();
-    } else {
-        closeFilter();
+    function runSearch() {
+        hubSearchQuery = (input.value || '').trim();
+        if (clearBtn) clearBtn.style.display = hubSearchQuery ? 'inline-flex' : 'none';
+        refreshCurrentCards();
+    }
+
+    input.addEventListener('input', runSearch);
+    input.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            runSearch();
+        }
+    });
+    if (searchBtn) {
+        searchBtn.addEventListener('click', function() {
+            if (!(input.value || '').trim()) {
+                input.focus();
+            } else {
+                runSearch();
+            }
+        });
+    }
+    if (clearBtn) {
+        clearBtn.addEventListener('click', function() {
+            clearHubSearch();
+            input.focus();
+        });
     }
 }
 
-function closeFilter() {
-    filterOpen = false;
-    var key = getFilterKey();
-    filterTags[key] = null;
-    filterSearches[key] = '';
-    document.getElementById('filter-panel').classList.remove('show');
-    document.getElementById('filter-trigger').classList.remove('active');
-    document.getElementById('filter-search').value = '';
+function clearHubSearch() {
+    hubSearchQuery = '';
+    var input = document.getElementById('portal-search-input');
+    var clearBtn = document.getElementById('portal-search-clear');
+    if (input) input.value = '';
+    if (clearBtn) clearBtn.style.display = 'none';
     refreshCurrentCards();
 }
 
-function buildTagCloud() {
-    var dataArray = getActiveTabCards();
-    var tagMap = {};
-    dataArray.forEach(function(card) {
-        if (card.tags && card.tags.length > 0) {
-            card.tags.forEach(function(tag) {
-                tagMap[tag] = (tagMap[tag] || 0) + 1;
-            });
-        }
-    });
-    var activeTab = document.querySelector('.tab-content.active');
-    var collData = getCollectionsForTab(activeTab ? activeTab.id : 'tab3');
-    if (collData) {
-        collData.forEach(function(col) {
-            if (col.tags && col.tags.length > 0) {
-                col.tags.forEach(function(tag) {
-                    tagMap[tag] = (tagMap[tag] || 0) + 1;
-                });
-            }
-            var resolved = resolveCollectionItems(col);
-            resolved.forEach(function(item) {
-                if (item.tags && item.tags.length > 0) {
-                    item.tags.forEach(function(tag) {
-                        tagMap[tag] = (tagMap[tag] || 0) + 1;
-                    });
-                }
-            });
-        });
-    }
-    var sorted = Object.keys(tagMap).sort(function(a, b) { return tagMap[b] - tagMap[a]; });
-
-    var key = getFilterKey();
-    var currentTag = filterTags[key] || null;
-    var container = document.getElementById('filter-tags');
-    var html = '';
-    sorted.forEach(function(tag) {
-        var active = (currentTag === tag) ? ' active' : '';
-        html += '<span class="filter-tag-badge' + active + '" onclick="selectTag(\'' + escapeHtml(tag) + '\')">#' + escapeHtml(tag) + '<span class="tag-count">' + tagMap[tag] + '</span></span>';
-    });
-    container.innerHTML = html;
+function closeFilter() {
+    clearHubSearch();
 }
 
-function selectTag(tag) {
-    var key = getFilterKey();
-    if (filterTags[key] === tag) {
-        filterTags[key] = null;
+function openFavoritesHub() {
+    if (hubView.type === 'favorites') {
+        navigateHub('home', 'all', 'all');
     } else {
-        filterTags[key] = tag;
+        navigateHub('favorites', 'all', 'all');
     }
-    buildTagCloud();
-    applyFilter();
-}
-
-function getActiveTabCards() {
-    var activeTab = document.querySelector('.tab-content.active');
-    if (activeTab && activeTab.id === 'tab3') return startCardsData;
-    if (activeTab && activeTab.id === 'tab4') return submissionCardsData;
-    if (activeTab && activeTab.id === 'tab6') return characterCardsData;
-    if (activeTab && activeTab.id === 'tab7') return modCardsData;
-    return [];
 }
 
 function getActiveContainerId() {
     var activeTab = document.querySelector('.tab-content.active');
     if (activeTab && activeTab.id === 'tab3') return 'start-cards-grid';
-    if (activeTab && activeTab.id === 'tab4') return 'submission-cards-grid';
-    if (activeTab && activeTab.id === 'tab6') return 'character-cards-grid';
-    if (activeTab && activeTab.id === 'tab7') return 'mod-cards-grid';
     return null;
 }
 
-function applyFilter() {
-    if (!filterOpen) return;
-    var key = getFilterKey();
-    var searchText = (document.getElementById('filter-search').value || '').toLowerCase();
-    filterSearches[key] = searchText;
-    var dataArray = getActiveTabCards();
-    var containerId = getActiveContainerId();
-    if (!containerId || !dataArray.length) return;
-
-    var activeTab = document.querySelector('.tab-content.active');
-    if (activeTab && activeTab.id === 'tab3' && favModeStarts) {
-        var favIds = getFavorites('starts');
-        dataArray = dataArray.filter(function(c) { return favIds.indexOf(c.id) >= 0; });
-    } else if (activeTab && activeTab.id === 'tab4' && favModeSubs) {
-        var favIds = getFavorites('subs');
-        dataArray = dataArray.filter(function(c) { return favIds.indexOf(c.id) >= 0; });
-    } else if (activeTab && activeTab.id === 'tab6' && favModeChars) {
-        var favIds = getFavorites('chars');
-        dataArray = dataArray.filter(function(c) { return favIds.indexOf(c.id) >= 0; });
-    } else if (activeTab && activeTab.id === 'tab7' && favModeMods) {
-        var favIds = getFavorites('mods');
-        dataArray = dataArray.filter(function(c) { return favIds.indexOf(c.id) >= 0; });
-    }
-
-    var currentTag = filterTags[key] || null;
-    var filtered = dataArray.filter(function(card) {
-        var matchTag = !currentTag || (card.tags && card.tags.indexOf(currentTag) >= 0);
-        var matchSearch = !searchText ||
-            (card._filename && card._filename.toLowerCase().indexOf(searchText) >= 0) ||
-            (card.content && card.content.toLowerCase().indexOf(searchText) >= 0);
-        return matchTag && matchSearch;
-    });
-
-    var collData = getCollectionsForTab(activeTab ? activeTab.id : 'tab3');
-    if (collData && collData.length > 0) {
-        collData = collData.filter(function(col) {
-            var matchTag = true;
-            var matchSearch = !searchText ||
-                (col.name && col.name.toLowerCase().indexOf(searchText) >= 0);
-            if (currentTag) {
-                matchTag = (col.tags && col.tags.indexOf(currentTag) >= 0);
-                if (!matchTag) {
-                    var resolved = resolveCollectionItems(col);
-                    matchTag = resolved.some(function(item) {
-                        return item.tags && item.tags.indexOf(currentTag) >= 0;
-                    });
-                }
-            }
-            if (!matchSearch) {
-                var resolved = resolveCollectionItems(col);
-                matchSearch = resolved.some(function(item) {
-                    return (item._filename && item._filename.toLowerCase().indexOf(searchText) >= 0) ||
-                        (item.content && item.content.toLowerCase().indexOf(searchText) >= 0);
-                });
-            }
-            if (favModeStarts || favModeSubs || favModeMods) {
-                var resolved = resolveCollectionItems(col);
-                var hasFav = resolved.some(function(item) {
-                    var favType = activeTab.id === 'tab3' ? 'starts' : activeTab.id === 'tab4' ? 'subs' : 'mods';
-                    return isFavorited(item.id, favType);
-                });
-                if (!hasFav) return false;
-            }
-            return matchTag && matchSearch;
-        });
-    }
-
-    renderStartCards(containerId, filtered, collData);
-}
-
 function resetAllCards() {
-    renderStartCards('start-cards-grid', startCardsData, startCollectionData);
-    renderStartCards('submission-cards-grid', submissionCardsData, submissionCollectionData);
-    renderStartCards('character-cards-grid', characterCardsData, null);
-    renderStartCards('mod-cards-grid', modCardsData, modCollectionData);
+    renderStartCards('start-cards-grid');
 }
-
-var favModeStarts = false;
-var favModeSubs = false;
-var favModeChars = false;
-var favModeMods = false;
 
 var DEFAULT_REQUIREMENTS = [
     '使用{{user}}指代{{user}}，不描写{{user}}的外貌',
@@ -2435,12 +3319,8 @@ function isFavorited(cardId, type) {
 }
 
 function toggleFavoriteCard() {
-    if (!currentCardData) return;
-    var activeTab = document.querySelector('.tab-content.active');
-    var type = 'starts';
-    if (activeTab && activeTab.id === 'tab4') type = 'subs';
-    if (activeTab && activeTab.id === 'tab6') type = 'chars';
-    if (activeTab && activeTab.id === 'tab7') type = 'mods';
+    if (!currentCardData || currentCardData.isPlaceholder) return;
+    var type = currentCardData._kind === 'submission' ? 'subs' : 'starts';
     var favs = getFavorites(type);
     var idx = favs.indexOf(currentCardData.id);
     if (idx >= 0) {
@@ -2450,12 +3330,12 @@ function toggleFavoriteCard() {
     }
     saveFavorites(type, favs);
     updateFavButton();
-    updateFavToggleCount(type);
+    syncActiveFavButton();
     refreshCurrentCards();
 }
 
 function toggleFavoriteCharacter() {
-    if (!currentCardData) return;
+    if (!currentCardData || currentCardData.isPlaceholder) return;
     var favs = getFavorites('chars');
     var idx = favs.indexOf(currentCardData.id);
     if (idx >= 0) {
@@ -2465,23 +3345,20 @@ function toggleFavoriteCharacter() {
     }
     saveFavorites('chars', favs);
     updateCharacterFavButton();
-    updateFavToggleCount('chars');
+    syncActiveFavButton();
     refreshCurrentCards();
 }
 
 function updateFavButton() {
     if (!currentCardData) return;
-    var activeTab = document.querySelector('.tab-content.active');
-    var type = 'starts';
-    if (activeTab && activeTab.id === 'tab4') type = 'subs';
-    if (activeTab && activeTab.id === 'tab6') type = 'chars';
-    if (activeTab && activeTab.id === 'tab7') type = 'mods';
+    var type = currentCardData._kind === 'submission' ? 'subs' : 'starts';
     var btn = document.getElementById('modal-fav-btn');
-    if (isFavorited(currentCardData.id, type)) {
-        btn.classList.add('favorited');
-    } else {
-        btn.classList.remove('favorited');
-    }
+    if (!btn) return;
+    var faved = isFavorited(currentCardData.id, type);
+    btn.classList.toggle('favorited', faved);
+    btn.setAttribute('aria-pressed', faved ? 'true' : 'false');
+    btn.setAttribute('title', faved ? '已收藏（点击取消）' : '收藏');
+    btn.setAttribute('aria-label', faved ? '取消收藏' : '收藏');
 }
 
 function updateCharacterFavButton() {
@@ -2494,75 +3371,46 @@ function updateCharacterFavButton() {
     }
 }
 
-function updateFavToggleCount(type) {
-    var btn = document.getElementById('fav-toggle-' + type);
+function getTotalFavoritesCount() {
+    var startsCnt = startCardsData.filter(function(c) { return !c.isPlaceholder && isFavorited(c.id, 'starts'); }).length;
+    var subsCnt = submissionCardsData.filter(function(c) { return !c.isPlaceholder && isFavorited(c.id, 'subs'); }).length;
+    var charsCnt = characterCardsData.filter(function(c) { return !c.isPlaceholder && isFavorited(c.id, 'chars'); }).length;
+    var modsCnt = modCardsData.filter(function(c) { return !c.isPlaceholder && isFavorited(c.id, 'mods'); }).length;
+    return startsCnt + subsCnt + charsCnt + modsCnt;
+}
+
+function syncActiveFavButton() {
+    var btn = document.getElementById('portal-fav-btn');
+    var badge = document.getElementById('portal-fav-badge');
     if (!btn) return;
-    var count = getFavorites(type).length;
-    var existing = btn.querySelector('.fav-count');
-    if (existing) existing.remove();
-    if (count > 0) {
-        var span = document.createElement('span');
-        span.className = 'fav-count';
-        span.textContent = count;
-        btn.appendChild(span);
+    var active = hubView.type === 'favorites';
+    var count = getTotalFavoritesCount();
+    btn.classList.toggle('active', active);
+    if (badge) {
+        badge.textContent = String(count);
+        badge.style.display = count > 0 ? 'inline-flex' : 'none';
     }
 }
 
-function toggleFavoritesView(type) {
-    if (type === 'starts') {
-        favModeStarts = !favModeStarts;
-    } else if (type === 'subs') {
-        favModeSubs = !favModeSubs;
-    } else if (type === 'mods') {
-        favModeMods = !favModeMods;
-    } else {
-        favModeChars = !favModeChars;
-    }
-    var active = (type === 'starts') ? favModeStarts : (type === 'subs') ? favModeSubs : (type === 'mods') ? favModeMods : favModeChars;
-    var btn = document.getElementById('fav-toggle-' + type);
-    if (active) {
-        btn.classList.add('active');
-        btn.childNodes[0].textContent = '🌼 收藏中';
-    } else {
-        btn.classList.remove('active');
-        btn.childNodes[0].textContent = '📁 收藏夹';
-    }
-    updateFavToggleCount(type);
-    refreshCurrentCards();
+function updateFavToggleCount() {
+    syncActiveFavButton();
+}
+
+function toggleFavoritesView() {
+    openFavoritesHub();
 }
 
 function refreshCurrentCards() {
-    var activeTab = document.querySelector('.tab-content.active');
-    if (!activeTab) return;
-    if (activeTab.id === 'tab3') {
-        var data = startCardsData;
-        if (favModeStarts) {
-            var favIds = getFavorites('starts');
-            data = data.filter(function(c) { return favIds.indexOf(c.id) >= 0; });
-        }
-        renderStartCards('start-cards-grid', data, startCollectionData);
-    } else if (activeTab.id === 'tab4') {
-        var data = submissionCardsData;
-        if (favModeSubs) {
-            var favIds = getFavorites('subs');
-            data = data.filter(function(c) { return favIds.indexOf(c.id) >= 0; });
-        }
-        renderStartCards('submission-cards-grid', data, submissionCollectionData);
-    } else if (activeTab.id === 'tab6') {
-        var data = characterCardsData;
-        if (favModeChars) {
-            var favIds = getFavorites('chars');
-            data = data.filter(function(c) { return favIds.indexOf(c.id) >= 0; });
-        }
-        renderStartCards('character-cards-grid', data, null);
-    } else if (activeTab.id === 'tab7') {
-        var data = modCardsData;
-        if (favModeMods) {
-            var favIds = getFavorites('mods');
-            data = data.filter(function(c) { return favIds.indexOf(c.id) >= 0; });
-        }
-        renderStartCards('mod-cards-grid', data, modCollectionData);
+    var tab3 = document.getElementById('tab3');
+    var prevTop = tab3 ? tab3.scrollTop : null;
+    var wasHome = hubView.type === 'home';
+    if (wasHome) captureHomeCarouselScrolls();
+    renderStartCards('start-cards-grid');
+    if (wasHome) {
+        var grid = document.getElementById('start-cards-grid');
+        restoreHomeCarouselScrolls(grid);
     }
+    if (tab3 && prevTop !== null) tab3.scrollTop = prevTop;
 }
 
 function setFontSizeUI(n) {
@@ -2635,22 +3483,24 @@ function resetModeViews() {
         el.classList.remove('show');
         resetModalOverlayPosition(el);
     });
-    filterTags = {};
-    filterSearches = {};
-    filterOpen = false;
-    document.getElementById('filter-panel').classList.remove('show');
-    document.getElementById('filter-trigger').classList.remove('active');
-    document.getElementById('filter-search').value = '';
-    document.getElementById('filter-tags').textContent = '';
-    favModeStarts = favModeSubs = favModeChars = favModeMods = false;
-    ['starts', 'subs', 'chars', 'mods'].forEach(function(type) {
-        var button = document.getElementById('fav-toggle-' + type);
-        button.classList.remove('active');
-        button.textContent = '📁 收藏夹';
-        updateFavToggleCount(type);
-    });
+    closeModal('start-modal');
+    hubSearchQuery = '';
+    var pInput = document.getElementById('portal-search-input');
+    var pClear = document.getElementById('portal-search-clear');
+    if (pInput) pInput.value = '';
+    if (pClear) pClear.style.display = 'none';
+    hubView = { type: 'home', key: 'all', sub: 'all' };
+    savedHomeScrollTop = null;
+    savedHomeCarouselScrolls = {};
+    homeFeaturedChars = [];
+    syncHeaderActionButtons();
+    syncActiveFavButton();
     resetAllCards();
     document.querySelectorAll('.card-grid').forEach(function(grid) { grid.parentElement.scrollTop = 0; });
+    var tab3El = document.getElementById('tab3');
+    if (tab3El && tab3El.classList.contains('active')) {
+        applyTab3Scroll(getOpeningDefaultScrollTop());
+    }
 }
 
 async function switchMode(key) {
@@ -2687,6 +3537,10 @@ async function switchMode(key) {
     activeMode = key;
     [startCardsData, submissionCardsData, characterCardsData, modCardsData,
         startCollectionData, submissionCollectionData, modCollectionData] = result;
+    startCardsData.forEach(function(c) { c._kind = 'start'; });
+    submissionCardsData.forEach(function(c) { c._kind = 'submission'; });
+    characterCardsData.forEach(function(c) { c._kind = 'character'; });
+    modCardsData.forEach(function(c) { c._kind = 'mod'; });
     characterMap = Object.create(null);
     characterCardsData.forEach(function(ch) { characterMap[ch._filename] = ch; });
     document.title = mode.name;
